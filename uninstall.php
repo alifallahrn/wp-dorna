@@ -23,11 +23,13 @@ function wp_dorna_uninstall_site()
         'wp_dorna_full_sync',
         'wp_dorna_full_sync_seen',
         'wp_dorna_full_sync_report',
+        'wp_dorna_pending_product_links',
         'wp_dorna_connection',
         'wp_dorna_wizard',
         'wp_dorna_lock_products',
         'wp_dorna_lock_retry',
         'wp_dorna_lock_full_sync',
+        'wp_dorna_lock_product_links',
     ) as $option) {
         delete_option($option);
     }

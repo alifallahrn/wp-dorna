@@ -14,6 +14,10 @@ WP_DORNA_TESTS=1 php tests/integration.php     # loads the local WP site (../../
 
 The default branch is `development`; don't commit to `main` except when merging a PR. A push to `main` publishes a GitHub release (zip + changes) for the version in `wp-dorna.php`: raise `Version:` and `WP_DORNA_VERSION` together before merging (details in AGENTS.md, "Releases").
 
+## Product images (1.7.0+)
+
+Dorna's publish sheet uploads compressed images through the `media.upload` command; `WPDorna\Media\MediaImporter` validates and stores them in the media library (`_dorna_upload` meta) and returns `{id,url,width,height}`. `ProductPublisher` attaches `payload.images.featured/gallery` to the product and `item.image` to each variation; `managed`/`variation_managed` mean an empty list should clear the site's images, otherwise manual WooCommerce images are left untouched. Dorna advertises `media.upload` in `Settings::capabilities()`.
+
 ## Architecture
 
 `wp-dorna.php` only defines constants, a PSR-4 style autoloader (`WPDorna\` → `src/`) and hooks `Core\Plugin::boot()`. `boot()` does nothing but show a notice when WooCommerce is missing, so cron, hooks and screens never run without it. `Core\Services` wires every collaborator by constructor injection.

@@ -6,18 +6,42 @@
  */
 
 define('DAY_IN_SECONDS', 86400);
+define('WP_DORNA_OPTION_NAME', 'wp_dorna_test_options');
+
+$test_options = array();
+function get_option($key, $default = array())
+{
+    global $test_options;
+    return array_key_exists($key, $test_options) ? $test_options[$key] : $default;
+}
+function update_option($key, $value, $autoload = null)
+{
+    global $test_options;
+    $test_options[$key] = $value;
+    return true;
+}
 
 require __DIR__ . '/../src/Support/Sku.php';
 require __DIR__ . '/../src/Support/Money.php';
 require __DIR__ . '/../src/Support/Backoff.php';
 require __DIR__ . '/../src/Support/SchedulePlan.php';
 require __DIR__ . '/../src/Support/Site.php';
+require __DIR__ . '/../src/Support/Signature.php';
+require __DIR__ . '/../src/Publish/AttributeSlug.php';
+require __DIR__ . '/../src/Core/Settings.php';
+require __DIR__ . '/../src/Storefront/OrderStatus.php';
+require __DIR__ . '/../src/Storefront/Tracking.php';
 
+use WPDorna\Publish\AttributeSlug;
 use WPDorna\Support\Backoff;
 use WPDorna\Support\Money;
 use WPDorna\Support\SchedulePlan;
+use WPDorna\Support\Signature;
 use WPDorna\Support\Site;
 use WPDorna\Support\Sku;
+use WPDorna\Core\Settings;
+use WPDorna\Storefront\OrderStatus;
+use WPDorna\Storefront\Tracking;
 
 $failures = 0;
 
@@ -73,6 +97,44 @@ check('schedule: hour is clamped', SchedulePlan::next_due($at('2026-11-02 00:00'
 check('schedule: window accepts a late start', SchedulePlan::in_window($at('2026-11-02 05:00'), $at('2026-11-02 03:00')));
 check('schedule: window refuses a start more than 6h late', !SchedulePlan::in_window($at('2026-11-02 10:00'), $at('2026-11-02 03:00')));
 check('schedule: window refuses an early start', !SchedulePlan::in_window($at('2026-11-02 02:59'), $at('2026-11-02 03:00')));
+
+// Command channel signature (HMAC over timestamp + raw body)
+$secret = 'site-secret';
+$body   = '{"id":"7","type":"ping","payload":{}}';
+$now    = time();
+$sig    = Signature::make($now, $body, $secret);
+check('signature: a fresh correctly signed body passes', Signature::check($now, $body, $secret, $sig));
+check('signature: a tampered body is refused', !Signature::check($now, $body . ' ', $secret, $sig));
+check('signature: another key is refused', !Signature::check($now, $body, 'other', $sig));
+check('signature: an old timestamp is refused', !Signature::check($now - 400, $body, $secret, $sig));
+check('signature: a future timestamp within skew passes', Signature::check($future = $now + 60, $body, $secret, Signature::make($future, $body, $secret)));
+check('signature: nonsense is refused', !Signature::check('x', $body, $secret, $sig));
+check('signature: same origin ignores www', Signature::sameSite('https://shop.example.ir', 'https://www.shop.example.ir'));
+check('signature: another host is refused', !Signature::sameSite('https://shop.example.ir', 'https://evil.example.ir'));
+check('signature: a different scheme is refused', !Signature::sameSite('https://shop.example.ir', 'http://shop.example.ir'));
+
+// Variety name -> stable ASCII attribute slug, label stays Persian
+check('slug: colour', AttributeSlug::forName('رنگ') === 'color');
+check('slug: size', AttributeSlug::forName(' سایز ') === 'size');
+check('slug: unknown is deterministic', AttributeSlug::forName('طعم') === AttributeSlug::forName('طعم'));
+check('slug: unknown is ascii', preg_match('/^[a-z0-9-]+$/', AttributeSlug::forName('حالت')) === 1);
+check('slug: zwnj is ignored', AttributeSlug::normalize('رنگ‌ها') === AttributeSlug::normalize('رنگ ها'));
+check('slug: empty has a fallback', AttributeSlug::forName('   ') === 'dorna-variety');
+
+// Per-business feature entitlements received from Dorna.
+$settings = new Settings();
+check('features: old server keeps optional site workflows available', $settings->feature_enabled('site_orders') && $settings->feature_enabled('site_product_publishing'));
+$settings->set_enabled_features(array('site_product_publishing'));
+check('features: product publishing can be enabled without site orders', $settings->feature_enabled('site_product_publishing') && !$settings->feature_enabled('site_orders'));
+$settings->set_enabled_features(array());
+check('features: empty entitlement list disables both optional workflows', !$settings->feature_enabled('site_orders') && !$settings->feature_enabled('site_product_publishing'));
+check('features: ready-to-ship WooCommerce status is disabled with site orders', !OrderStatus::isEnabled());
+$tracking = new Tracking($settings);
+ob_start();
+$tracking->renderAccount(null);
+$tracking->renderEmail(null);
+$trackingOutput = ob_get_clean();
+check('features: storefront tracking safely renders nothing with site orders off', $trackingOutput === '');
 
 echo $failures ? "\n$failures FAILED\n" : "\nAll passed\n";
 exit($failures ? 1 : 0);

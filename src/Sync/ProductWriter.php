@@ -17,6 +17,9 @@ class ProductWriter
     // Woo has already reduced the stock for orders in this window that Dorna has not received.
     const PENDING_ORDER_WINDOW = 3 * DAY_IN_SECONDS;
 
+    /** The Dorna product id; after the first publish/sync the match no longer depends on the SKU. */
+    const META_PRODUCT = '_dorna_product_id';
+
     private $logger;
 
     public function __construct(Logger $logger)
@@ -46,6 +49,35 @@ class ProductWriter
             $key = Sku::normalize($row->sku);
             if ($key !== '') {
                 $map[$key][] = (int) $row->post_id;
+            }
+        }
+
+        return $map;
+    }
+
+    /**
+     * Dorna product id => [post ids] for every live product / variation that carries our meta.
+     * Once a product was created or first matched by SKU, changing the SKU in Dorna no longer breaks the sync.
+     */
+    public function dorna_map()
+    {
+        global $wpdb;
+
+        $rows = $wpdb->get_results(
+            "SELECT pm.post_id, pm.meta_value AS dorna_id
+            FROM {$wpdb->postmeta} pm
+            INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+            WHERE pm.meta_key = '" . self::META_PRODUCT . "'
+              AND pm.meta_value <> ''
+              AND p.post_type IN ('product', 'product_variation')
+              AND p.post_status <> 'trash'"
+        );
+
+        $map = array();
+        foreach ((array) $rows as $row) {
+            $id = (int) $row->dorna_id;
+            if ($id > 0) {
+                $map[$id][] = (int) $row->post_id;
             }
         }
 
@@ -88,9 +120,10 @@ class ProductWriter
      */
     public function apply_batch(array $products, array $inactive = array())
     {
-        $stats = array('updated' => 0, 'unchanged' => 0, 'failed' => 0, 'stock_held' => 0, 'inactive' => 0, 'missing' => 0, 'matched' => array());
+        $stats = array('updated' => 0, 'unchanged' => 0, 'failed' => 0, 'stock_held' => 0, 'inactive' => 0, 'missing' => 0, 'ambiguous' => 0, 'matched' => array(), 'links' => array());
 
         $map = $this->sku_map();
+        $dorna = $this->dorna_map();
 
         foreach ($inactive as $key => $sku) {
             if (isset($map[$key])) {
@@ -104,22 +137,43 @@ class ProductWriter
         $currency = get_woocommerce_currency();
 
         foreach ($products as $key => $data) {
-            if (!isset($map[$key])) {
+            $dornaId = isset($data['id']) ? (int) $data['id'] : 0;
+            $ids = $dornaId > 0 && !empty($dorna[$dornaId]) ? $dorna[$dornaId] : (isset($map[$key]) ? $map[$key] : array());
+
+            if ($ids === array()) {
                 $stats['missing']++;
                 continue;
             }
 
             $stats['matched'][] = $key;
 
-            if (count($map[$key]) > 1) {
-                $this->logger->warning('یک کد کالا (SKU) برای چند محصول ثبت شده است.', array('sku' => $data['sku'], 'products' => $map[$key]));
+            if (count($ids) > 1) {
+                $this->logger->warning('یک کد کالا (SKU) برای چند محصول ثبت شده است.', array('sku' => $data['sku'], 'products' => $ids));
+
+                // Never change several WooCommerce products from one Dorna SKU.
+                $stats['ambiguous']++;
+                continue;
             }
 
-            foreach ($map[$key] as $woo_id) {
+            foreach ($ids as $woo_id) {
                 try {
                     $product = wc_get_product($woo_id);
                     if (!$product) {
                         continue;
+                    }
+
+                    $groupId = isset($data['variant_group_id']) ? (int) $data['variant_group_id'] : 0;
+                    $parentId = $product->is_type('variation') ? (int) $product->get_parent_id() : 0;
+                    $knownGroup = $parentId > 0 ? (int) get_post_meta($parentId, '_dorna_group_id', true) : 0;
+                    if ($groupId > 0 && $knownGroup > 0 && $knownGroup !== $groupId) {
+                        $stats['ambiguous']++;
+                        $this->logger->warning('مدل کالا به گروه دیگری در سایت وصل است.', array('sku' => $data['sku'], 'product' => $woo_id));
+                        continue;
+                    }
+
+                    // اولین تطبیق با SKU: شناسه‌ی درنا را ثبت کن تا از این به بعد تغییر SKU سینک را نشکند.
+                    if ($dornaId > 0 && (string) get_post_meta($woo_id, self::META_PRODUCT, true) === '') {
+                        update_post_meta($woo_id, self::META_PRODUCT, $dornaId);
                     }
 
                     $held = isset($pending[$woo_id]);
@@ -133,6 +187,12 @@ class ProductWriter
                     } else {
                         $stats['unchanged']++;
                     }
+
+                    if ($groupId > 0 && $parentId > 0 && $knownGroup === 0) {
+                        update_post_meta($parentId, '_dorna_group_id', $groupId);
+                    }
+
+                    $stats['links'][] = $this->link_payload($product, $data, $groupId);
                 } catch (Throwable $e) {
                     $stats['failed']++;
                     $this->logger->error('بروزرسانی کالا انجام نشد.', array('sku' => $data['sku'], 'product' => $woo_id, 'reason' => $e->getMessage()));
@@ -141,6 +201,38 @@ class ProductWriter
         }
 
         return $stats;
+    }
+
+    /** @return array<string, mixed> */
+    private function link_payload(WC_Product $product, array $data, $groupId)
+    {
+        $isVariation = $product->is_type('variation');
+        $wooProductId = $isVariation ? (int) $product->get_parent_id() : (int) $product->get_id();
+        $wooProduct = $isVariation ? wc_get_product($wooProductId) : $product;
+        $status = $wooProduct ? $wooProduct->get_status() : 'draft';
+        if (!in_array($status, array('draft', 'publish', 'pending', 'trash'), true)) {
+            $status = 'draft';
+        }
+
+        $images = $wooProduct && $wooProduct->get_image_id() ? 1 : 0;
+        if ($wooProduct) {
+            $gallery = (string) get_post_meta($wooProductId, '_product_image_gallery', true);
+            if ($gallery !== '') {
+                $images += count(array_filter(array_map('intval', explode(',', $gallery))));
+            }
+        }
+
+        return array(
+            'dorna_product_id' => isset($data['id']) ? (int) $data['id'] : 0,
+            'sku' => (string) ($data['sku'] ?? ''),
+            'woo_product_id' => $wooProductId,
+            'woo_variation_id' => $isVariation ? (int) $product->get_id() : null,
+            'dorna_group_id' => $groupId > 0 ? (int) $groupId : null,
+            'status' => $status,
+            'edit_url' => admin_url('post.php?post=' . $wooProductId . '&action=edit'),
+            'view_url' => get_permalink($wooProductId) ?: '',
+            'images_count' => $images,
+        );
     }
 
     /**

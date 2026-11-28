@@ -27,6 +27,13 @@ class Plugin
         $services->connect->register();
         $services->invoices->register();
 
+        // «فروشگاه»: کانال فرمان و خبرهای سایت همیشه فعالند (نه فقط در پنل ادمین)
+        $services->rest->register();
+        $services->publish_reporter->register();
+        $services->status_reporter->register();
+        $services->tracking->register();
+        $services->order_status->register();
+
         if (is_admin()) {
             (new Admin($services))->register();
         }

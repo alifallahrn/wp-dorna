@@ -84,6 +84,19 @@ class Heartbeat
             return $result;
         }
 
+        // اتصال‌های قدیمی کلید امضای فرمان را از همین جواب می‌گیرند؛ قابلیت‌ها هم از درنا می‌آید.
+        if (!empty($result['site_key'])) {
+            $this->settings->set_site_key((string) $result['site_key']);
+        }
+
+        if (!empty($result['api_features']) && is_array($result['api_features'])) {
+            $this->settings->set_api_features($result['api_features']);
+        }
+
+        if (isset($result['enabled_features']) && is_array($result['enabled_features'])) {
+            $this->settings->set_enabled_features($result['enabled_features']);
+        }
+
         return true;
     }
 }

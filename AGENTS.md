@@ -34,6 +34,17 @@ uninstall.php                      # removes data only if the setting says so
 - **HPOS** compatibility is declared in `wp-dorna.php`. WooCommerce is required (the plugin shows a notice and stays idle without it).
 - **Auto-update** via GitHub releases using `plugin-update-checker`. No WordPress.org readme.txt.
 
+## Site channel (1.6)
+
+Dorna can now push a small, whitelisted set of commands instead of only being polled:
+
+- **`POST /wp-json/wp-dorna/v1/command`** (`src/Rest/CommandController.php`): HMAC-SHA256 over `timestamp + "\n" + raw body`, using the `site_key` Dorna issues (stored in `wp_dorna_settings`; older connections get it from the next heartbeat, which also registers `command_url` and `capabilities`). A 400/401/422 is permanent; 500 is retried by Dorna. Command ids are cached for 24h, so a retry never creates a product twice.
+- **Commands**: `ping`, `product.publish`, `product.details`, `product.status`, `order.apply`, `order.status`.
+- **Publishing** (`src/Publish/`): a Dorna variant group (flat products) becomes a variable product with one variation per member, global attributes with ASCII slugs (`Publish\AttributeFactory`), SKUs, prices and stock; the product is a **draft** and images are never transferred. Meta `_dorna_product_id` / `_dorna_group_id` is the mapping; the minute sync matches by that id first, then SKU (`ProductWriter::dorna_map()`).
+- **Orders** (`src/Orders/Fulfillment.php`): `ready` → custom `wc-dorna-ready`, `completed` → completed + `_dorna_tracking` + `_wc_shipment_tracking_items` + a customer note. The customer sees the tracking on the order page and in emails (`src/Storefront/Tracking.php`). Manual changes go back to Dorna through `site/order-status`; `_dorna_remote_apply` stops an echo.
+- **Payments**: `InvoiceService` sends `is_paid` (cash-on-delivery = false), so Dorna no longer records COD as paid.
+- **Version**: `1.7.0`; PHP 7.4 syntax only (no `str_contains`, `match`, nullsafe).
+
 ## Releases
 
 Pushing to `main` runs `.github/workflows/release.yml`: it lints (PHP 7.4) and runs `tests/run.php`, builds `wp-dorna-<version>.zip` (folder `wp-dorna/`, vendor included, dev files left out per `.distignore`) and publishes a GitHub release `v<version>` with the zip and the list of commits since the previous release. The version comes from `wp-dorna.php` (the `Version:` header and `WP_DORNA_VERSION` must match, see `bin/read-version.sh`), so **raise it before merging to `main`**. If that version already has a tag the run only prints a notice; a lower version than the latest tag fails the run. Build the same zip locally with `bin/build-release.sh <version>`; plugin-update-checker serves the release asset to installed sites. Shell scripts and workflows must stay LF (`.gitattributes`).

@@ -165,6 +165,8 @@ class InvoiceService
             'payment_method' => $order->get_payment_method_title(),
             'payment_method_id' => $order->get_payment_method(),
             'transaction_id' => $order->get_transaction_id(),
+            // پرداخت در محل: ووکامرس تاریخ پرداخت ندارد، پس درنا فاکتور را «در انتظار پرداخت» نگه می‌دارد.
+            'is_paid'        => $order->get_date_paid() ? true : false,
         );
     }
 }
