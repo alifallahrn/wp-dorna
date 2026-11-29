@@ -72,8 +72,18 @@ class StatusReporter
         $status = $order->get_status();
         $paid   = $order->get_date_paid() ? '1' : '0';
 
+        $shipping_methods = array();
+        foreach ($order->get_shipping_methods() as $shipping) {
+            $name = trim((string) $shipping->get_name());
+            if ($name !== '') {
+                $shipping_methods[] = $name;
+            }
+        }
+        $shipping_method = implode('، ', array_values(array_unique($shipping_methods)));
+
         if ((string) $order->get_meta('_dorna_reported_status', true) === $status
-            && (string) $order->get_meta('_dorna_reported_paid', true) === $paid) {
+            && (string) $order->get_meta('_dorna_reported_paid', true) === $paid
+            && (string) $order->get_meta('_dorna_reported_shipping_method', true) === $shipping_method) {
             return;
         }
 
@@ -84,6 +94,7 @@ class StatusReporter
             'payment_method'    => (string) $order->get_payment_method_title(),
             'payment_method_id' => (string) $order->get_payment_method(),
             'transaction_id'    => (string) $order->get_transaction_id(),
+            'shipping_method'   => $shipping_method,
         ));
 
         if (is_wp_error($result)) {
@@ -94,6 +105,7 @@ class StatusReporter
 
         $order->update_meta_data('_dorna_reported_status', $status);
         $order->update_meta_data('_dorna_reported_paid', $paid);
+        $order->update_meta_data('_dorna_reported_shipping_method', $shipping_method);
         $order->save();
     }
 }

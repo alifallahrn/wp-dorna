@@ -141,6 +141,14 @@ class InvoiceService
             ? pw_get_city_name($state_code, $order->get_billing_city())
             : $order->get_billing_city();
 
+        $shipping_methods = array();
+        foreach ($order->get_shipping_methods() as $shipping) {
+            $name = trim((string) $shipping->get_name());
+            if ($name !== '') {
+                $shipping_methods[] = $name;
+            }
+        }
+
         return array(
             'customer' => array(
                 'name'    => trim($order->get_billing_first_name() . ' ' . $order->get_billing_last_name()),
@@ -156,6 +164,7 @@ class InvoiceService
             'items'          => $items,
             'discount'       => Money::to_dorna($order->get_total_discount(), $currency),
             'shipping_cost'  => Money::to_dorna($order->get_shipping_total(), $currency),
+            'shipping_method' => implode('، ', array_values(array_unique($shipping_methods))),
             'tax'            => Money::to_dorna((float) $order->get_total_tax(), $currency),
             'sub_total'      => Money::to_dorna($order->get_subtotal(), $currency),
             'total'          => Money::to_dorna($order->get_total(), $currency),
