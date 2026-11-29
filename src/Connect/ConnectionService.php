@@ -189,6 +189,19 @@ class ConnectionService
         }
 
         $this->settings->set_api_key($result['token']);
+
+        if (!empty($result['site_key'])) {
+            $this->settings->set_site_key((string) $result['site_key']);
+        }
+
+        if (!empty($result['api_features']) && is_array($result['api_features'])) {
+            $this->settings->set_api_features($result['api_features']);
+        }
+
+        if (isset($result['enabled_features']) && is_array($result['enabled_features'])) {
+            $this->settings->set_enabled_features($result['enabled_features']);
+        }
+
         $this->connection->save_connected($result);
         $this->logger->info('به درنا وصل شد.', array('business' => isset($result['business']['username']) ? $result['business']['username'] : ''));
 

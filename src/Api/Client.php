@@ -39,8 +39,29 @@ class Client
                 // that inherited the token is refused instead of writing into the real business.
                 'X-Dorna-Site'    => Site::origin(),
                 'X-Dorna-Plugin'  => WP_DORNA_VERSION,
+                // کانال فرمان روی هر درخواست اعلام می‌شود تا بعد از آپدیت، بدون انتظار برای ضربان ۵ دقیقه‌ای فعال شود.
+                'X-Dorna-Command-Url'  => $this->settings->command_url(),
+                'X-Dorna-Capabilities' => implode(',', $this->settings->capabilities()),
             ),
         );
+    }
+
+    /**
+     * درنا در جواب هر درخواست، کلید امضا و قابلیت‌ها را در هدر می‌فرستد؛ اتصال‌های قدیمی همین‌جا کلید می‌گیرند.
+     */
+    private function absorb_channel_headers($response)
+    {
+        $key = wp_remote_retrieve_header($response, 'x-dorna-site-key');
+
+        if (is_string($key) && $key !== '') {
+            $this->settings->set_site_key($key);
+        }
+
+        $features = wp_remote_retrieve_header($response, 'x-dorna-api-features');
+
+        if (is_string($features) && $features !== '') {
+            $this->settings->set_api_features(array_filter(array_map('trim', explode(',', $features))));
+        }
     }
 
     private function missing_key()
@@ -77,6 +98,7 @@ class Client
                         return new WP_Error('api_error', __('پاسخ درنا قابل خواندن نیست.', 'wp-dorna'), array('status' => $code));
                     }
 
+                    $this->absorb_channel_headers($response);
                     $this->connection->mark_ok();
 
                     return $decoded;
@@ -201,10 +223,14 @@ class Client
         return $body;
     }
 
-    /** Tells Dorna the site is healthy (counts and states only, no customer data). */
+    /** Tells Dorna the site is healthy (counts and states only, no customer data) and registers the command channel. */
     public function heartbeat(array $health)
     {
-        return $this->post_data('connect/heartbeat', array('health' => $health));
+        return $this->post_data('connect/heartbeat', array(
+            'health'       => $health,
+            'command_url'  => $this->settings->command_url(),
+            'capabilities' => $this->settings->capabilities(),
+        ));
     }
 
     /** Asks Dorna to drop this site's connection and token. */

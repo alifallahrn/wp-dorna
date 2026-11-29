@@ -61,10 +61,118 @@ class Settings
         update_option(WP_DORNA_OPTION_NAME, $options, false);
     }
 
+    /**
+     * The key Dorna uses to sign commands to this site. Issued at connect (or the first heartbeat for an
+     * older connection) and never leaves the server except in the authenticated heartbeat response.
+     */
+    public function site_key()
+    {
+        $options = $this->all();
+
+        return isset($options['site_key']) ? trim((string) $options['site_key']) : '';
+    }
+
+    public function has_site_key()
+    {
+        return $this->site_key() !== '';
+    }
+
+    public function set_site_key($key)
+    {
+        $key = trim((string) $key);
+
+        if ($key === '') {
+            return;
+        }
+
+        $options             = $this->all();
+        $options['site_key'] = $key;
+
+        update_option(WP_DORNA_OPTION_NAME, $options, false);
+    }
+
+    /** @return string[] what this plugin supports, sent in the heartbeat and shown by Dorna. */
+    public function api_features()
+    {
+        $options = $this->all();
+
+        return isset($options['api_features']) && is_array($options['api_features']) ? $options['api_features'] : array();
+    }
+
+    /** @param string[] $features */
+    public function set_api_features(array $features)
+    {
+        $options                 = $this->all();
+        $options['api_features'] = array_values(array_filter(array_map('strval', $features)));
+
+        update_option(WP_DORNA_OPTION_NAME, $options, false);
+    }
+
+    /** @return string[] Features enabled for this connected Dorna business. */
+    public function enabled_features()
+    {
+        $options = $this->all();
+
+        return isset($options['enabled_features']) && is_array($options['enabled_features'])
+            ? array_values(array_filter(array_map('strval', $options['enabled_features'])))
+            : array();
+    }
+
+    /** @param string[] $features */
+    public function set_enabled_features(array $features)
+    {
+        $options = $this->all();
+        $options['enabled_features'] = array_values(array_intersect(
+            array_map('strval', $features),
+            array('site_product_publishing', 'site_orders')
+        ));
+        update_option(WP_DORNA_OPTION_NAME, $options, false);
+    }
+
+    public function feature_enabled($feature)
+    {
+        // An absent setting means an older Dorna server that predates feature negotiation.
+        $options = $this->all();
+        if (!array_key_exists('enabled_features', $options)) {
+            return true;
+        }
+
+        return in_array((string) $feature, $this->enabled_features(), true);
+    }
+
+    public function ready_status_enabled()
+    {
+        $options = $this->all();
+
+        return !isset($options['ready_status']) || !empty($options['ready_status']);
+    }
+
+    public function set_ready_status($enabled)
+    {
+        $options                = $this->all();
+        $options['ready_status'] = $enabled ? 1 : 0;
+
+        update_option(WP_DORNA_OPTION_NAME, $options, false);
+    }
+
+    /** URL of the command endpoint; ?rest_route= is kept for sites without pretty permalinks. */
+    public function command_url()
+    {
+        return rest_url('wp-dorna/v1/command');
+    }
+
+    /** What the site tells Dorna it can do. */
+    public function capabilities()
+    {
+        return array('ping', 'product.publish', 'product.publish_status', 'product.details', 'product.preview', 'media.upload', 'product.status', 'product.sync', 'order.apply', 'order.status');
+    }
+
     public function clear_api_key()
     {
         $options            = $this->all();
         $options['api_key'] = '';
+        $options['site_key'] = '';
+        $options['api_features'] = array();
 
         update_option(WP_DORNA_OPTION_NAME, $options, false);
     }

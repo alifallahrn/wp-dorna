@@ -5,6 +5,7 @@ namespace WPDorna\Sync;
 use Throwable;
 use WP_Error;
 use WPDorna\Api\Client;
+use WPDorna\Core\Settings;
 use WPDorna\Support\Backoff;
 use WPDorna\Support\Lock;
 use WPDorna\Support\Logger;
@@ -29,6 +30,7 @@ class FullSync
     const REPORT_OPTION = 'wp_dorna_full_sync_report';
     const CRON_HOOK     = 'wp_dorna_full_sync_tick';
     const LOCK          = 'full_sync';
+    const LEGACY_LINK_SYNC_OPTION = 'wp_dorna_legacy_link_sync';
 
     const DEFAULT_DELAY          = 3;
     const CRON_BUDGET            = 40;
@@ -41,13 +43,17 @@ class FullSync
     private $writer;
     private $lock;
     private $logger;
+    private $settings;
+    private $product_links;
 
-    public function __construct(Client $client, ProductWriter $writer, Lock $lock, Logger $logger)
+    public function __construct(Client $client, ProductWriter $writer, Lock $lock, Logger $logger, Settings $settings, ProductLinkReporter $productLinks)
     {
         $this->client = $client;
         $this->writer = $writer;
         $this->lock   = $lock;
         $this->logger = $logger;
+        $this->settings = $settings;
+        $this->product_links = $productLinks;
     }
 
     public function register()
@@ -57,6 +63,25 @@ class FullSync
         // Survives deactivate / reactivate while a run is in progress.
         if (self::is_running()) {
             $this->schedule_cron();
+        }
+
+        $marker = get_option(self::LEGACY_LINK_SYNC_OPTION, '');
+        if ($marker === 'done' || $marker === 'failed' || !$this->settings->has_key()) {
+            return;
+        }
+
+        $state = self::get_state();
+        if (in_array($state['status'], array('running', 'paused'), true)) {
+            if ($marker === '') {
+                update_option(self::LEGACY_LINK_SYNC_OPTION, $state['run_id'], false);
+            }
+
+            return;
+        }
+
+        $started = $this->start('scheduled');
+        if (!is_wp_error($started)) {
+            update_option(self::LEGACY_LINK_SYNC_OPTION, $started['run_id'], false);
         }
     }
 
@@ -78,6 +103,7 @@ class FullSync
             'failed'             => 0,
             'stock_held'         => 0,
             'inactive'           => 0,
+            'linked'             => 0,
             'missing'            => 0,
             'not_in_dorna'       => 0,
             'errors'             => array(),
@@ -272,6 +298,9 @@ class FullSync
 
         if ($state['consecutive_errors'] >= self::MAX_CONSECUTIVE_ERRORS) {
             $state['status'] = 'failed';
+            if ((string) get_option(self::LEGACY_LINK_SYNC_OPTION, '') === (string) $state['run_id']) {
+                update_option(self::LEGACY_LINK_SYNC_OPTION, 'failed', false);
+            }
         }
     }
 
@@ -336,6 +365,18 @@ class FullSync
 
         $result = $this->writer->apply_batch($products, $inactive);
 
+        $links = array_values(array_filter($result['links'], function ($link) {
+            return !empty($link['dorna_product_id']);
+        }));
+        if ($links) {
+            $reported = $this->product_links->report($links);
+            if (is_wp_error($reported)) {
+                $this->register_error($state, $reported->get_error_message());
+                $this->save_progress($state);
+                return;
+            }
+        }
+
         $state['checked']    += count($response['data']);
         $state['updated']    += $result['updated'];
         $state['unchanged']  += $result['unchanged'];
@@ -343,6 +384,7 @@ class FullSync
         $state['stock_held'] += $result['stock_held'];
         $state['inactive']   += $result['inactive'];
         $state['missing']    += $result['missing'];
+        $state['linked']     += count($links);
 
         $seen = get_option(self::SEEN_OPTION, array());
         update_option(self::SEEN_OPTION, array_merge(is_array($seen) ? $seen : array(), $result['matched']), false);
@@ -352,6 +394,9 @@ class FullSync
         if ($has_more && $state['page'] >= self::MAX_PAGES) {
             $state['status']     = 'failed';
             $state['last_error'] = __('تعداد صفحه‌ها بیش از حد مجاز است.', 'wp-dorna');
+            if ((string) get_option(self::LEGACY_LINK_SYNC_OPTION, '') === (string) $state['run_id']) {
+                update_option(self::LEGACY_LINK_SYNC_OPTION, 'failed', false);
+            }
             $has_more            = false;
         }
 
@@ -385,6 +430,10 @@ class FullSync
         $state['not_in_dorna'] = count($unseen);
         update_option(self::REPORT_OPTION, array_slice($unseen, 0, self::REPORT_LIMIT), false);
         delete_option(self::SEEN_OPTION);
+
+        if ((string) get_option(self::LEGACY_LINK_SYNC_OPTION, '') === (string) $state['run_id']) {
+            update_option(self::LEGACY_LINK_SYNC_OPTION, 'done', false);
+        }
 
         wp_clear_scheduled_hook(self::CRON_HOOK);
         do_action('wp_dorna_state_changed');

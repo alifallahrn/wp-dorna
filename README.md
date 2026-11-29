@@ -3,7 +3,7 @@
 [![WordPress](https://img.shields.io/badge/WordPress-5.3%2B-blue.svg)](https://wordpress.org/)
 [![WooCommerce](https://img.shields.io/badge/WooCommerce-3.0%2B-purple.svg)](https://woocommerce.com/)
 [![License](https://img.shields.io/badge/License-GPL2-green.svg)](https://www.gnu.org/licenses/gpl-2.0.html)
-[![Version](https://img.shields.io/badge/Version-1.5.1-orange.svg)](https://github.com/alifallahrn/wp-dorna/releases)
+[![Version](https://img.shields.io/badge/Version-1.9.0-orange.svg)](https://github.com/alifallahrn/wp-dorna/releases)
 
 A powerful WordPress plugin that seamlessly integrates WooCommerce with the Dorna platform, enabling automated product synchronization and invoice management.
 
@@ -14,6 +14,9 @@ A powerful WordPress plugin that seamlessly integrates WooCommerce with the Dorn
 - **Scheduled full sync**: run the full sync every night or week at the hour you pick.
 - **First-run checklist**: connect, first full sync, import, nightly schedule.
 - **Full sync with progress**: one slow, paced pass over all Dorna products (one request every few seconds, pausable and resumable) to make sure the store matches Dorna.
+- **Publish products to the store from Dorna**: one button creates a draft product in WooCommerce — a simple product, or a variable product with one variation per colour/size — with SKUs, prices, stock and the category, then opens the edit page so the seller adds photos and publishes. Images stay in WooCommerce only.
+- **Site-only name, description and price**: the seller can keep the online title/description separate from Dorna and set a different site price (for example a markup for instalment fees); the minute sync keeps writing that site price, never the raw Dorna one.
+- **Manage site orders in Dorna**: a three-step inbox (new → ready to ship → shipped) with carrier + tracking code, an optional SMS to the customer, and the same status/tracking shown on the site (order page, emails and the Shipment Tracking plugin's meta). Cash-on-delivery orders stay unpaid.
 - **Invoices**: orders are sent to Dorna when they become *processing* or *completed*; failures are retried with growing pauses and shown with their reason.
 - **Bulk import**: bring Dorna products that the store lacks in as drafts.
 - **Per-product update**: an "update from Dorna" button on the product screen.

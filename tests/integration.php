@@ -41,7 +41,7 @@ $tmp = sys_get_temp_dir() . '/wp-dorna-test-' . uniqid();
 add_filter('upload_dir', function ($d) use ($tmp) { return array_merge($d, array('basedir' => $tmp)); });
 
 $option_keys = array(WP_DORNA_OPTION_NAME, Status::OPTION, Status::LAST_UPDATE_OPTION, FullSync::STATE_OPTION, FullSync::SEEN_OPTION, FullSync::REPORT_OPTION,
-    'wp_dorna_lock_products', 'wp_dorna_lock_retry', 'wp_dorna_lock_full_sync', Connection::OPTION, 'wp_dorna_wizard');
+    FullSync::LEGACY_LINK_SYNC_OPTION, \WPDorna\Sync\ProductLinkReporter::OPTION, 'wp_dorna_lock_products', 'wp_dorna_lock_retry', 'wp_dorna_lock_full_sync', 'wp_dorna_lock_product_links', Connection::OPTION, 'wp_dorna_wizard', 'wp_dorna_lock_ownership-test');
 $backup = array();
 foreach ($option_keys as $key) { $backup[$key] = get_option($key, '__none__'); }
 
@@ -70,6 +70,10 @@ try {
 
     // ---------------------------------------------------------------- settings
     check('settings: key is masked', $services->settings->masked_key() === '••••••••3456');
+    check('settings: legacy connection keeps optional site features enabled', $services->settings->feature_enabled('site_orders'));
+    $services->settings->set_enabled_features(array('site_product_publishing'));
+    check('settings: feature negotiation stores independent site entitlements', $services->settings->feature_enabled('site_product_publishing') && !$services->settings->feature_enabled('site_orders'));
+    $services->settings->set_enabled_features(array('site_product_publishing', 'site_orders'));
     $services->settings->save('', true);
     check('settings: empty token keeps the stored one', $services->settings->api_key() === 'test-token-123456');
     $services->settings->save('new-token-abcdef', false);
@@ -86,6 +90,18 @@ try {
     // ------------------------------------------------------------ locks / cron
     check('lock: second acquire refused, release frees it', $services->lock->acquire('t', 60) && !$services->lock->acquire('t', 60) && !$services->lock->release('t') && $services->lock->acquire('t', 60));
     $services->lock->release('t');
+    $firstLock = new \WPDorna\Support\Lock();
+    $nextLock = new \WPDorna\Support\Lock();
+    $ownershipName = "ownership-test";
+    $ownershipKey = "wp_dorna_lock_" . $ownershipName;
+    $firstAcquired = $firstLock->acquire($ownershipName, 60);
+    update_option($ownershipKey, time() - 61, false);
+    $nextAcquired = $nextLock->acquire($ownershipName, 60);
+    $firstLock->release($ownershipName);
+    check("lock: stale owner cannot release a replacement lock", $firstAcquired && $nextAcquired && get_option($ownershipKey, false) !== false);
+    $nextLock->release($ownershipName);
+    check("lock: current owner releases its lock", get_option($ownershipKey, false) === false);
+
     foreach (array('wp_dorna_update_products_event', 'wp_dorna_retry_failed_orders_event', 'wp_dorna_purge_logs_event') as $hook) {
         check('cron scheduled: ' . $hook, (bool) wp_next_scheduled($hook));
     }
@@ -99,6 +115,57 @@ try {
     $product->set_stock_quantity(1);
     $product->save();
     $cleanup[] = function () use ($product) { $product->delete(true); };
+
+    // ----------------------------------------------- create draft / preview / publish
+    $sitePayload = array(
+        'mode' => 'create',
+        'kind' => 'simple',
+        'subject' => array('type' => 'product', 'id' => 91001),
+        'content' => array('name' => 'ZZ site draft', 'description' => '', 'short_description' => ''),
+        'category' => null,
+        'varieties' => array(),
+        'images' => array('featured' => 0, 'gallery' => array(), 'managed' => false, 'variation_managed' => false),
+        'items' => array(array('product_id' => 91001, 'sku' => 'ZZ-SITE-DRAFT-1', 'original_price' => 12500, 'stock' => 4)),
+        'options' => array('status' => 'draft', 'create_missing' => true),
+    );
+    $siteDraft = $services->publisher->publish($sitePayload);
+    $siteProduct = !is_wp_error($siteDraft) ? wc_get_product($siteDraft['product_id']) : false;
+    $siteProduct && $cleanup[] = function () use ($siteProduct) { $siteProduct->delete(true); };
+    check('site publish: creates a draft and returns a real preview URL', $siteProduct && $siteDraft['status'] === 'draft'
+        && strpos((string) $siteDraft['preview_url'], 'preview=true') !== false);
+
+    $sitePayload['options']['status'] = 'publish';
+    $sitePublished = $services->publisher->publish($sitePayload);
+    check('site publish: explicitly publishes the draft and omits its preview link', !is_wp_error($sitePublished)
+        && $sitePublished['status'] === 'publish' && $sitePublished['preview_url'] === null
+        && get_post_status($sitePublished['product_id']) === 'publish');
+
+    $sitePayload['options']['status'] = 'keep';
+    $siteUpdated = $services->publisher->publish($sitePayload);
+    check('site publish: normal updates keep an already published product published', !is_wp_error($siteUpdated)
+        && $siteUpdated['status'] === 'publish' && get_post_status($siteUpdated['product_id']) === 'publish');
+
+    $variablePayload = array(
+        'mode' => 'create',
+        'kind' => 'variable',
+        'subject' => array('type' => 'group', 'id' => 91002),
+        'content' => array('name' => 'ZZ variable draft', 'description' => '', 'short_description' => ''),
+        'category' => null,
+        'varieties' => array(array('name' => 'رنگ', 'values' => array('آبی'))),
+        'images' => array('featured' => 0, 'gallery' => array(), 'managed' => false, 'variation_managed' => false),
+        'items' => array(array('product_id' => 91003, 'sku' => 'ZZ-VARIABLE-DRAFT-1', 'original_price' => 12500, 'stock' => 4, 'values' => array('رنگ' => 'آبی'))),
+        'options' => array('status' => 'draft', 'create_missing' => true),
+    );
+    $variableDraft = $services->publisher->publish($variablePayload);
+    $variableProduct = !is_wp_error($variableDraft) ? wc_get_product($variableDraft['product_id']) : false;
+    $variableProduct && $cleanup[] = function () use ($variableProduct) { $variableProduct->delete(true); };
+    check('site publish: variable parent stays draft until explicit publish', $variableProduct && $variableProduct->is_type('variable')
+        && $variableDraft['status'] === 'draft' && strpos((string) $variableDraft['preview_url'], 'preview=true') !== false);
+
+    $variablePayload['options']['status'] = 'publish';
+    $variablePublished = $services->publisher->publish($variablePayload);
+    check('site publish: explicit publish changes the variable parent status', !is_wp_error($variablePublished)
+        && $variablePublished['status'] === 'publish' && get_post_status($variablePublished['product_id']) === 'publish');
 
     $page = function ($data, $current = 1, $last = 1, $time = '2026-11-01T12:00:00+03:30') {
         return array('current_page' => $current, 'last_page' => $last, 'total' => 3, 'server_time' => $time, 'data' => $data);
@@ -211,11 +278,17 @@ try {
 
     // --------------------------------------------------------------- full sync
     $fs = $services->full_sync;
-    $fake = function ($m, $u) use ($page, $item) {
+    $fullItem = $item;
+    $fullItem['sku'] = 'ZZ-Test-1';
+    $fullItem['id'] = 9001;
+    $fake = function ($m, $u, $body) use ($page, $fullItem) {
+        if ($m === 'POST' && strpos($u, 'site/product-sync') !== false) {
+            return array(200, array('ok' => true, 'matched' => count($body['items'] ?? array())));
+        }
         if (strpos($u, 'page=2') !== false) {
             return array(200, $page(array(array('sku' => 'ZZ-NOT-IN-STORE', 'stock' => 9, 'sale_price' => 5000, 'is_active' => true)), 2, 2, '2026-11-01T13:00:00+03:30'));
         }
-        return array(200, $page(array($item, array('sku' => 'ZZ-INACTIVE', 'stock' => 1, 'sale_price' => 1, 'is_active' => false)), 1, 2));
+        return array(200, $page(array($fullItem, array('sku' => 'ZZ-INACTIVE', 'stock' => 1, 'sale_price' => 1, 'is_active' => false)), 1, 2));
     };
     check('full sync: start', $fs->start()['status'] === 'running' && is_wp_error($fs->start()));
     check('full sync: minute sync yields while it runs', (function () use ($services, &$requests) { $n = count($requests); $services->incremental->run(); return count($requests) === $n; })());
@@ -239,11 +312,64 @@ try {
     check('full sync: resume', $fs->resume()['status'] === 'running');
     $fake = $good;
     $state = $fs->tick(1, false);
-    check('full sync: completed and counted', $state['status'] === 'completed' && $state['checked'] === 3 && $state['updated'] <= 1 && $state['missing'] === 1);
+    check('full sync: completed and counted', $state['status'] === 'completed' && $state['checked'] === 3 && $state['updated'] <= 1 && $state['missing'] === 1 && $state['linked'] === 1);
+    $linkReports = array_values(array_filter($requests, function ($request) { return $request['method'] === 'POST' && strpos($request['url'], 'site/product-sync') !== false; }));
+    check('full sync: reports legacy SKU matches to Dorna', count($linkReports) === 1 && $linkReports[0]['body']['items'][0]['dorna_product_id'] === 9001 && $linkReports[0]['body']['items'][0]['woo_product_id'] === $product->get_id());
     check('full sync: minute sync restarts from when the pass began', Status::synced_until() === '2026-11-01T12:00:00+03:30');
     check('full sync: no cron left, report ready', !wp_next_scheduled(FullSync::CRON_HOOK) && is_array($fs->payload()['not_in_dorna_skus']) && $fs->payload()['percent'] === 100);
     $fs->start();
     check('full sync: cancel', $fs->cancel()['status'] === 'cancelled' && !wp_next_scheduled(FullSync::CRON_HOOK));
+
+    // --------------------------------------- incremental match links retry durably
+    $incrementalProduct = new WC_Product_Simple();
+    $incrementalProduct->set_name('ZZ incremental link');
+    $incrementalProduct->set_sku('ZZ-INCREMENTAL-LINK');
+    $incrementalProduct->set_regular_price(1);
+    $incrementalProduct->save();
+    $cleanup[] = function () use ($incrementalProduct) { $incrementalProduct->delete(true); };
+
+    $incrementalItem = $item;
+    $incrementalItem['id'] = 9002;
+    $incrementalItem['sku'] = 'ZZ-INCREMENTAL-LINK';
+    $incrementalItem['sale_price'] = 12500;
+    $incrementalItem['stock'] = 4;
+    $fake = function ($m, $u, $body) use ($page, $incrementalItem) {
+        if ($m === 'POST' && strpos($u, 'site/product-sync') !== false) {
+            return array(200, array('ok' => true, 'matched' => count($body['items'] ?? array())));
+        }
+
+        return array(200, $page(array($incrementalItem)));
+    };
+    $requests = array();
+    $services->incremental->run();
+    $incrementalLinkReports = array_values(array_filter($requests, function ($request) { return $request['method'] === 'POST' && strpos($request['url'], 'site/product-sync') !== false; }));
+    check('incremental sync: reports newly matched SKU products', count($incrementalLinkReports) === 1 && $incrementalLinkReports[0]['body']['items'][0]['dorna_product_id'] === 9002);
+
+    // A private WooCommerce product is reported as unpublished, using Dorna's supported draft state.
+    $privateProduct = new WC_Product_Simple();
+    $privateProduct->set_name('ZZ private status');
+    $privateProduct->set_sku('ZZ-PRIVATE-STATUS');
+    $privateProduct->save();
+    $cleanup[] = function () use ($privateProduct) { $privateProduct->delete(true); };
+    update_post_meta($privateProduct->get_id(), '_dorna_product_id', 9003);
+    $fake = function ($m, $u, $body) { return array(200, array('ok' => true)); };
+    $requests = array();
+    $services->publish_reporter->onTransition('private', 'publish', get_post($privateProduct->get_id()));
+    $privateReports = array_values(array_filter($requests, function ($request) { return $request['method'] === 'POST' && strpos($request['url'], 'site/product-status') !== false; }));
+    check('publish status: private maps to the supported draft state', count($privateReports) === 1 && $privateReports[0]['body']['status'] === 'draft');
+
+    $queuedLinks = array();
+    for ($i = 1; $i <= 101; $i++) {
+        $queuedLinks[] = array('dorna_product_id' => 91000 + $i, 'sku' => 'ZZ-QUEUE-' . $i, 'woo_product_id' => 92000 + $i, 'woo_variation_id' => null, 'dorna_group_id' => null, 'status' => 'draft', 'edit_url' => '', 'view_url' => '', 'images_count' => 0);
+    }
+    $fake = function ($m, $u, $body) { return array(503, array('message' => 'busy')); };
+    $failedLinks = $services->product_links->report($queuedLinks);
+    check('product links: failed report remains queued', is_wp_error($failedLinks) && $services->product_links->pending_count() === 101);
+    $fake = function ($m, $u, $body) { return array(200, array('ok' => true, 'matched' => count($body['items'] ?? array()))); };
+    $services->product_links->report(array());
+    check('product links: each retry is capped at 100 and preserves the remainder', $services->product_links->pending_count() === 1);
+    $services->product_links->report(array());
+    check('product links: retry eventually clears the durable queue', $services->product_links->pending_count() === 0);
 
     // ------------------------------------------------------------------ import
     $fake = function ($m, $u) use ($page) {

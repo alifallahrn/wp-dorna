@@ -128,6 +128,10 @@ class ImportService
             $product->set_sku($row['sku']);
             $this->writer->fill($product, $row['data'], get_woocommerce_currency());
             $product->save();
+
+            if (!empty($row['data']['id'])) {
+                update_post_meta($product->get_id(), ProductWriter::META_PRODUCT, (int) $row['data']['id']);
+            }
         } catch (Throwable $e) {
             $this->logger->error('ورود کالا انجام نشد.', array('sku' => $row['sku'], 'reason' => $e->getMessage()));
 

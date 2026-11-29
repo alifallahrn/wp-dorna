@@ -26,14 +26,16 @@ class IncrementalSync
     private $full_sync;
     private $lock;
     private $logger;
+    private $product_links;
 
-    public function __construct(Client $client, ProductWriter $writer, FullSync $full_sync, Lock $lock, Logger $logger)
+    public function __construct(Client $client, ProductWriter $writer, FullSync $full_sync, Lock $lock, Logger $logger, ProductLinkReporter $productLinks)
     {
         $this->client    = $client;
         $this->writer    = $writer;
         $this->full_sync = $full_sync;
         $this->lock      = $lock;
         $this->logger    = $logger;
+        $this->product_links = $productLinks;
     }
 
     public function run()
@@ -150,12 +152,24 @@ class IncrementalSync
         } while ($has_more && $page <= self::MAX_PAGES);
 
         $stats = array('fetched' => count($products));
+        $links = array();
 
         if ($products || $inactive) {
             $result = $this->writer->apply_batch($products, $inactive);
+            $links = array_values(array_filter($result['links'], function ($link) {
+                return !empty($link['dorna_product_id']);
+            }));
             unset($result['matched']);
+            unset($result['links']);
             $stats = array_merge($stats, $result);
         }
+
+        $reported = $this->product_links->report($links);
+        if (is_wp_error($reported)) {
+            $this->fail('گزارش اتصال کالاهای سایت ناموفق بود: ' . $reported->get_error_message(), self::kind($reported));
+            return;
+        }
+        $stats['links_pending'] = $this->product_links->pending_count();
 
         $synced_at = $server_time ? $server_time : $fallback_at;
         Status::set_synced_until($synced_at);
