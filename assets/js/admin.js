@@ -408,8 +408,16 @@
     /* ───────────── product, settings, logs ───────────── */
     function misc() {
         $all('[data-product-sync]').forEach(function (button) {
+            var message = $('[data-box-message]', button.parentNode);
+            var storageKey = 'wpDornaProductSync:' + button.getAttribute('data-product-sync');
+            try {
+                var savedMessage = sessionStorage.getItem(storageKey);
+                if (savedMessage) {
+                    sessionStorage.removeItem(storageKey);
+                    say(message, savedMessage, 'good');
+                }
+            } catch (ignore) {}
             button.addEventListener('click', function () {
-                var message = $('[data-box-message]', button.parentNode);
                 button.disabled = true;
                 button.textContent = t.syncing;
 
@@ -417,7 +425,12 @@
                     button.disabled = false;
                     button.textContent = t.sync;
                     if (result.ok) {
-                        window.location.reload();
+                        try {
+                            sessionStorage.setItem(storageKey, result.data.message);
+                            window.location.reload();
+                        } catch (ignore) {
+                            say(message, result.data.message, 'good');
+                        }
                     } else {
                         say(message, result.data.message, 'bad');
                     }
