@@ -204,7 +204,7 @@ class ProductWriter
     }
 
     /** @return array<string, mixed> */
-    private function link_payload(WC_Product $product, array $data, $groupId)
+    public function link_payload(WC_Product $product, array $data, $groupId)
     {
         $isVariation = $product->is_type('variation');
         $wooProductId = $isVariation ? (int) $product->get_parent_id() : (int) $product->get_id();

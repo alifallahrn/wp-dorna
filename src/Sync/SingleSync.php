@@ -5,6 +5,7 @@ namespace WPDorna\Sync;
 use WC_Product;
 use WP_Error;
 use WPDorna\Api\Client;
+use WPDorna\Support\Lock;
 
 /**
  * "Update from Dorna" for one product (and its variations).
@@ -13,63 +14,182 @@ class SingleSync
 {
     private $client;
     private $writer;
+    private $product_links;
+    private $lock;
 
-    public function __construct(Client $client, ProductWriter $writer)
+    public function __construct(Client $client, ProductWriter $writer, ProductLinkReporter $product_links, Lock $lock)
     {
         $this->client = $client;
         $this->writer = $writer;
+        $this->product_links = $product_links;
+        $this->lock = $lock;
     }
 
     /**
      * @return true|WP_Error
      */
-    public function sync($product_id)
+    public function sync($product_id, $confirmation = '')
+    {
+        if (!$this->lock->acquire(IncrementalSync::LOCK, 10 * MINUTE_IN_SECONDS)) {
+            return new WP_Error('sync_busy', __('همگام‌سازی دیگری در حال انجام است؛ کمی بعد دوباره تلاش کنید.', 'wp-dorna'));
+        }
+        try {
+            if (!$this->lock->acquire(FullSync::LOCK, 10 * MINUTE_IN_SECONDS)) {
+                return new WP_Error('sync_busy', __('همگام‌سازی دیگری در حال انجام است؛ کمی بعد دوباره تلاش کنید.', 'wp-dorna'));
+            }
+            try {
+                return $this->sync_locked($product_id, $confirmation);
+            } finally {
+                $this->lock->release(FullSync::LOCK);
+            }
+        } finally {
+            $this->lock->release(IncrementalSync::LOCK);
+        }
+    }
+
+    private function sync_locked($product_id, $confirmation)
     {
         $product = wc_get_product($product_id);
         if (!$product) {
             return new WP_Error('not_found', __('محصول پیدا نشد.', 'wp-dorna'));
         }
-
-        $targets = $product->is_type('variable')
-            ? array_filter(array_map('wc_get_product', $product->get_children()))
-            : array($product);
-
+        $variable = $product->is_type('variable');
+        $targets = $variable ? array_filter(array_map('wc_get_product', $product->get_children())) : array($product);
         if (!$targets) {
-            return new WP_Error('no_sku', __('این محصول متغیری، زیرمجموعه ندارد.', 'wp-dorna'));
+            return new WP_Error('no_sku', __('این محصول متغیر، مدل ندارد.', 'wp-dorna'));
         }
 
+        $items = array();
+        $changes = array();
+        $groups = array();
+        $newIds = array();
+        $localGroup = $variable ? (int) get_post_meta($product_id, '_dorna_group_id', true) : 0;
+        $oldGroup = $localGroup;
+        $remote = array();
+        $remoteState = $this->client->get_data('site/product-links/' . (int) $product_id);
+        if (is_wp_error($remoteState)) {
+            $errorData = $remoteState->get_error_data();
+            if (!is_array($errorData) || (int) ($errorData['status'] ?? 0) !== 404) {
+                return $remoteState;
+            }
+        } elseif (!isset($remoteState['links']) || !is_array($remoteState['links'])) {
+            return new WP_Error('invalid_links', __('وضعیت اتصال کالا از درنا قابل خواندن نیست.', 'wp-dorna'));
+        } else {
+            foreach ($remoteState['links'] as $remoteLink) {
+                if (!is_array($remoteLink)) {
+                    continue;
+                }
+                if (!empty($remoteLink['product_id'])) {
+                    $key = (int) ($remoteLink['variation_id'] ?? 0);
+                    if (isset($remote[$key])) {
+                        return new WP_Error('duplicate_links', __('چند اتصال برای این محصول در درنا ثبت شده است؛ با پشتیبانی تماس بگیرید.', 'wp-dorna'));
+                    }
+                    $remote[$key] = $remoteLink;
+                } elseif ($variable && !empty($remoteLink['group_id'])) {
+                    $oldGroup = (int) $remoteLink['group_id'];
+                }
+            }
+        }
         foreach ($targets as $target) {
-            if (trim((string) $target->get_sku()) === '') {
-                return new WP_Error('no_sku', __('کالا باید کد کالا (SKU) داشته باشد؛ در متغیرها، همه‌ی متغیرها.', 'wp-dorna'));
+            $sku = trim((string) $target->get_sku());
+            if ($sku === '') {
+                return new WP_Error('no_sku', __('همه مدل‌ها باید کد کالا داشته باشند. کدها را وارد و محصول را ذخیره کنید.', 'wp-dorna'));
+            }
+            $data = $this->client->get_data(Client::PRODUCT_BY_SKU_ENDPOINT . '/' . rawurlencode($sku));
+            if (is_wp_error($data)) {
+                $status = $data->get_error_data();
+                if (is_array($status) && isset($status['status']) && $status['status'] === 404) {
+                    return new WP_Error('not_in_dorna', sprintf(__('کالایی با کد %s در درنا پیدا نشد.', 'wp-dorna'), $sku));
+                }
+                return $data;
+            }
+            $newId = (int) ($data['id'] ?? 0);
+            if ($newId <= 0 || empty($data['sku'])) {
+                return new WP_Error('missing_product_id', __('اطلاعات کالا از درنا کامل دریافت نشد؛ دوباره تلاش کنید.', 'wp-dorna'));
+            }
+            if (isset($newIds[$newId])) {
+                return new WP_Error('duplicate_product', __('چند مدل به یک کالای درنا اشاره می‌کنند. کد مدل‌ها را بررسی کنید.', 'wp-dorna'));
+            }
+            $newIds[$newId] = true;
+            $localId = (int) get_post_meta($target->get_id(), ProductWriter::META_PRODUCT, true);
+            $remoteKey = $variable ? (int) $target->get_id() : 0;
+            $remoteLink = $remote[$remoteKey] ?? array();
+            $remoteId = (int) ($remoteLink['product_id'] ?? 0);
+            $oldId = $remoteId ?: $localId;
+            $group = (int) ($data['variant_group_id'] ?? 0);
+            if ($variable) {
+                $groups[$group] = true;
+            }
+            $items[] = array('target' => $target, 'data' => $data, 'old' => $oldId, 'local' => $localId, 'remote' => $remoteId, 'new' => $newId, 'group' => $group);
+            $oldIds = array_unique(array_filter(array($localId, $remoteId)));
+            foreach ($oldIds as $previousId) {
+                if ($previousId === $newId) {
+                    continue;
+                }
+                $identity = $previousId === $remoteId ? $remoteLink : array();
+                if (empty($identity['name'])) {
+                    $old = $this->client->get_data('site/product-identity/' . $previousId);
+                    $identity = !is_wp_error($old) && isset($old['product']) && is_array($old['product']) ? $old['product'] : array();
+                }
+                $changes[] = array('old_id' => $previousId, 'old_name' => (string) ($identity['name'] ?? ''), 'old_sku' => (string) ($identity['sku'] ?? ''),
+                    'new_id' => $newId, 'new_name' => (string) ($data['name'] ?? ''), 'new_sku' => (string) $data['sku']);
+            }
+        }
+        if ($variable && count($groups) > 1) {
+            return new WP_Error('mixed_groups', __('مدل‌های این محصول متعلق به گروه‌های متفاوت در درنا هستند. کد همه مدل‌ها را بررسی و ذخیره کنید.', 'wp-dorna'));
+        }
+        $newGroup = $variable ? (int) array_key_first($groups) : 0;
+        $relink = $changes !== array() || ($oldGroup > 0 && $oldGroup !== $newGroup) || ($localGroup > 0 && $localGroup !== $newGroup);
+        $snapshot = array('product' => (int) $product_id, 'old_group' => $oldGroup, 'local_group' => $localGroup, 'new_group' => $newGroup, 'items' => array());
+        foreach ($items as $item) {
+            $snapshot['items'][] = array((int) $item['target']->get_id(), $item['old'], $item['local'], $item['remote'], $item['new'], (string) $item['data']['sku']);
+        }
+        $token = wp_hash(wp_json_encode($snapshot), 'nonce');
+        if ($relink && !hash_equals($token, (string) $confirmation)) {
+            return new WP_Error('product_link_conflict', __('اتصال قبلی با کدهای ذخیره‌شده متفاوت است. اتصال‌های زیر را بررسی کنید.', 'wp-dorna'), array(
+                'confirmation' => $token, 'changes' => $changes, 'old_group' => $oldGroup, 'new_group' => $newGroup,
+            ));
+        }
+
+        if ($relink && count($items) > 100) {
+            return new WP_Error('too_many_variations', __('تغییر اتصال محصولات دارای بیش از ۱۰۰ مدل پشتیبانی نمی‌شود؛ با پشتیبانی تماس بگیرید.', 'wp-dorna'));
+        }
+        $links = array();
+        foreach ($items as $item) {
+            $link = $this->writer->link_payload($item['target'], $item['data'], $item['group']);
+            $link['old_product_id'] = $item['old'];
+            $links[] = $link;
+        }
+        if ($relink) {
+            $result = $this->product_links->relink($oldGroup, $links);
+            if (is_wp_error($result)) {
+                return new WP_Error('product_relink_failed', __('تغییر اتصال در درنا تأیید نشد. مطمئن شوید کالای جدید به محصول دیگری وصل نیست و دوباره تلاش کنید.', 'wp-dorna'));
             }
         }
 
         $currency = get_woocommerce_currency();
-
-        foreach ($targets as $target) {
-            $data = $this->client->get_data(Client::PRODUCT_BY_SKU_ENDPOINT . '/' . rawurlencode($target->get_sku()));
-
-            if (is_wp_error($data)) {
-                $status = $data->get_error_data();
-                if (is_array($status) && isset($status['status']) && $status['status'] === 404) {
-                    return new WP_Error('not_in_dorna', sprintf(
-                        /* translators: %s: product SKU */
-                        __('کالایی با کد %s در درنا پیدا نشد.', 'wp-dorna'),
-                        $target->get_sku()
-                    ));
-                }
-
-                return $data;
-            }
-
-            if (empty($data['sku'])) {
-                return new WP_Error('not_in_dorna', __('کالا در درنا پیدا نشد.', 'wp-dorna'));
-            }
-
-            $this->writer->fill($target, $data, $currency);
+        $pending = $this->writer->pending_invoice_product_ids();
+        foreach ($items as $item) {
+            $target = $item['target'];
+            $this->writer->fill($target, $item['data'], $currency, !isset($pending[$target->get_id()]));
             $target->save();
+            update_post_meta($target->get_id(), ProductWriter::META_PRODUCT, $item['new']);
         }
-
+        if ($variable && $newGroup > 0) {
+            update_post_meta($product_id, '_dorna_group_id', $newGroup);
+        } elseif ($variable && $oldGroup > 0 && $relink) {
+            delete_post_meta($product_id, '_dorna_group_id');
+        }
+        if (!$relink) {
+            foreach ($links as &$link) {
+                unset($link['old_product_id']);
+            }
+            unset($link);
+            $result = $this->product_links->report($links);
+            if (is_wp_error($result)) {
+                return new WP_Error('product_link_report_failed', __('کالا در سایت بروزرسانی شد، اما ثبت اتصال در درنا انجام نشد؛ دوباره تلاش کنید.', 'wp-dorna'));
+            }
+        }
         return true;
     }
 }

@@ -119,8 +119,15 @@ class Ajax
     {
         $this->guard();
 
-        $result = $this->services->single->sync((int) $this->input('product_id'));
-
+        $productId = (int) $this->input('product_id');
+        if (!current_user_can('edit_post', $productId)) {
+            wp_send_json_error(array('message' => __('اجازه ویرایش این محصول را ندارید.', 'wp-dorna')), 403);
+        }
+        $confirmed = $this->input('confirmation');
+        $result = $this->services->single->sync($productId, $confirmed);
+        if (is_wp_error($result) && $result->get_error_code() === 'product_link_conflict') {
+            wp_send_json_error(array('message' => $result->get_error_message(), 'conflict' => $result->get_error_data()));
+        }
         $this->respond($result, array('message' => __('محصول از درنا بروزرسانی شد.', 'wp-dorna')));
     }
 

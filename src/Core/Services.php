@@ -73,7 +73,7 @@ class Services
         $this->product_links = new ProductLinkReporter($this->client, $this->lock);
         $this->full_sync   = new FullSync($this->client, $this->writer, $this->lock, $this->logger, $this->settings, $this->product_links);
         $this->incremental = new IncrementalSync($this->client, $this->writer, $this->full_sync, $this->lock, $this->logger, $this->product_links);
-        $this->single      = new SingleSync($this->client, $this->writer);
+        $this->single      = new SingleSync($this->client, $this->writer, $this->product_links, $this->lock);
         $this->invoices    = new InvoiceService($this->client, $this->lock, $this->logger);
         $this->retry       = new RetryService($this->invoices, $this->lock);
         $this->importer    = new ImportService($this->client, $this->writer, $this->logger);

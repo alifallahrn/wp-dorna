@@ -61,6 +61,11 @@ class Assets
                 'send'         => __('ارسال به درنا', 'wp-dorna'),
                 'syncing'      => __('در حال بروزرسانی…', 'wp-dorna'),
                 'sync'         => __('بروزرسانی از درنا', 'wp-dorna'),
+                'currentProduct' => __('اتصال قبلی', 'wp-dorna'),
+                'newProduct' => __('کالای جدید', 'wp-dorna'),
+                'productId' => __('شناسه درنا', 'wp-dorna'),
+                'groupChanged' => __('گروه کالا', 'wp-dorna'),
+                'unknownProduct' => __('نام کالا در دسترس نیست', 'wp-dorna'),
                 'copied'       => __('کپی شد', 'wp-dorna'),
                 'confirmDisconnect' => __('اتصال به درنا قطع شود؟ تا وصل کردن دوباره، قیمت و موجودی بروزرسانی نمی‌شود و فاکتور سفارش‌ها ثبت نمی‌شود.', 'wp-dorna'),
                 'states'       => array(
