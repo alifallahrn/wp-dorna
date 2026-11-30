@@ -276,6 +276,28 @@ try {
     $fresh->update_meta_data(InvoiceState::LAST_ATTEMPT, time() - 400);
     check('retry: due after 5 minutes', \WPDorna\Orders\RetryService::is_due($fresh));
 
+    // ----------------------------------------------- manual product sync and link
+    $singleItem = $item;
+    $singleItem['sku'] = 'ZZ-Test-1';
+    $singleItem['id'] = 9001;
+    $requests = array();
+    $fake = function ($method, $url, $body) use ($singleItem) {
+        if ($method === 'POST' && strpos($url, 'site/product-sync') !== false) {
+            return array(200, array('ok' => true));
+        }
+        return array(200, $singleItem);
+    };
+    $singleResult = $services->single->sync($product->get_id());
+    $singleReports = array_values(array_filter($requests, function ($r) { return $r['method'] === 'POST' && strpos($r['url'], 'site/product-sync') !== false; }));
+    check('single sync: saves Dorna id and reports the product', $singleResult === true && (int) get_post_meta($product->get_id(), '_dorna_product_id', true) === 9001 && count($singleReports) === 1 && $singleReports[0]['body']['items'][0]['woo_product_id'] === $product->get_id());
+    $fake = function ($method, $url) use ($singleItem) {
+        return $method === 'POST' ? array(503, array()) : array(200, $singleItem);
+    };
+    $singleResult = $services->single->sync($product->get_id());
+    check('single sync: report failure is visible and queued', is_wp_error($singleResult) && $singleResult->get_error_code() === 'product_link_report_failed' && $services->product_links->pending_count() > 0);
+    delete_option(\WPDorna\Sync\ProductLinkReporter::OPTION);
+    delete_post_meta($product->get_id(), '_dorna_product_id');
+
     // --------------------------------------------------------------- full sync
     $fs = $services->full_sync;
     $fullItem = $item;
