@@ -282,6 +282,7 @@ try {
     $singleItem['id'] = 9001;
     $requests = array();
     $fake = function ($method, $url, $body) use ($singleItem) {
+        if (strpos($url, 'site/product-links/') !== false) { return array(200, array('links' => array())); }
         if ($method === 'POST' && strpos($url, 'site/product-sync') !== false) {
             return array(200, array('ok' => true));
         }
@@ -291,12 +292,62 @@ try {
     $singleReports = array_values(array_filter($requests, function ($r) { return $r['method'] === 'POST' && strpos($r['url'], 'site/product-sync') !== false; }));
     check('single sync: saves Dorna id and reports the product', $singleResult === true && (int) get_post_meta($product->get_id(), '_dorna_product_id', true) === 9001 && count($singleReports) === 1 && $singleReports[0]['body']['items'][0]['woo_product_id'] === $product->get_id());
     $fake = function ($method, $url) use ($singleItem) {
+        if (strpos($url, 'site/product-links/') !== false) { return array(200, array('links' => array())); }
         return $method === 'POST' ? array(503, array()) : array(200, $singleItem);
     };
     $singleResult = $services->single->sync($product->get_id());
     check('single sync: report failure is visible and queued', is_wp_error($singleResult) && $singleResult->get_error_code() === 'product_link_report_failed' && $services->product_links->pending_count() > 0);
     delete_option(\WPDorna\Sync\ProductLinkReporter::OPTION);
+    $newItem = $singleItem;
+    $newItem['id'] = 9005;
+    $newItem['name'] = 'New product';
+    $fake = function ($method, $url, $body) use ($newItem) {
+        if (strpos($url, 'site/product-links/') !== false) { return array(200, array('links' => array())); }
+        if (strpos($url, 'site/product-identity/') !== false) {
+            return array(200, array('product' => array('id' => 9001, 'name' => 'Old product', 'sku' => 'OLD-SKU')));
+        }
+        if (strpos($url, 'site/product-relink') !== false) {
+            return array(200, array('ok' => true, 'relinked' => true));
+        }
+        return array(200, $newItem);
+    };
+    $conflict = $services->single->sync($product->get_id());
+    check('single sync: conflict identifies old and new products without changing the link', is_wp_error($conflict) && $conflict->get_error_code() === 'product_link_conflict' && $conflict->get_error_data()['changes'][0]['old_name'] === 'Old product' && (int) get_post_meta($product->get_id(), '_dorna_product_id', true) === 9001);
+    $confirmed = $services->single->sync($product->get_id(), $conflict->get_error_data()['confirmation']);
+    check('single sync: explicit confirmation replaces the link', $confirmed === true && (int) get_post_meta($product->get_id(), '_dorna_product_id', true) === 9005);
     delete_post_meta($product->get_id(), '_dorna_product_id');
+
+    // ------------------------------------------- variable group reconnection
+    $variableSync = new WC_Product_Variable();
+    $variableSync->set_name('ZZ variable sync');
+    $variableSync->save();
+    $cleanup[] = function () use ($variableSync) { $variableSync->delete(true); };
+    $variationIds = array();
+    foreach (array('ZZ-RELINK-A', 'ZZ-RELINK-B') as $sku) {
+        $variation = new WC_Product_Variation();
+        $variation->set_parent_id($variableSync->get_id());
+        $variation->set_sku($sku);
+        $variation->set_regular_price(1);
+        $variation->save();
+        $variationIds[] = $variation->get_id();
+        $cleanup[] = function () use ($variation) { $variation->delete(true); };
+    }
+    update_post_meta($variableSync->get_id(), '_dorna_group_id', 8001);
+    update_post_meta($variationIds[0], '_dorna_product_id', 8101);
+    update_post_meta($variationIds[1], '_dorna_product_id', 8102);
+    $requests = array();
+    $fake = function ($method, $url, $body) {
+        if (strpos($url, 'site/product-links/') !== false) { return array(200, array('links' => array())); }
+        if (strpos($url, 'site/product-identity/') !== false) { return array(200, array('product' => null)); }
+        if (strpos($url, 'site/product-relink') !== false) { return array(200, array('relinked' => true)); }
+        $isA = strpos($url, 'ZZ-RELINK-A') !== false;
+        return array(200, array('id' => $isA ? 8201 : 8202, 'sku' => $isA ? 'ZZ-RELINK-A' : 'ZZ-RELINK-B', 'name' => 'New variation', 'variant_group_id' => 8002, 'stock' => 2, 'sale_price' => 100));
+    };
+    $conflict = $services->single->sync($variableSync->get_id());
+    check('variable sync: all changed models require confirmation before writes', is_wp_error($conflict) && count($conflict->get_error_data()['changes']) === 2 && (int) get_post_meta($variableSync->get_id(), '_dorna_group_id', true) === 8001);
+    $confirmed = $services->single->sync($variableSync->get_id(), $conflict->get_error_data()['confirmation']);
+    $relinks = array_values(array_filter($requests, function ($r) { return strpos($r['url'], 'site/product-relink') !== false; }));
+    check('variable sync: confirmation sends all models in one operation', $confirmed === true && count($relinks) === 1 && count($relinks[0]['body']['items']) === 2 && (int) get_post_meta($variableSync->get_id(), '_dorna_group_id', true) === 8002);
 
     // --------------------------------------------------------------- full sync
     $fs = $services->full_sync;

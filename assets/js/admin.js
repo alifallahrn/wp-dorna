@@ -409,7 +409,11 @@
     function misc() {
         $all('[data-product-sync]').forEach(function (button) {
             var message = $('[data-box-message]', button.parentNode);
+            var conflictBox = $('[data-link-conflict]', button.parentNode);
+            var details = $('[data-link-details]', button.parentNode);
+            var replace = $('[data-link-replace]', button.parentNode);
             var storageKey = 'wpDornaProductSync:' + button.getAttribute('data-product-sync');
+            var conflict = null;
             try {
                 var savedMessage = sessionStorage.getItem(storageKey);
                 if (savedMessage) {
@@ -417,29 +421,54 @@
                     say(message, savedMessage, 'good');
                 }
             } catch (ignore) {}
-            button.addEventListener('click', function () {
-                button.disabled = true;
-                button.textContent = t.syncing;
 
-                post('sync_product', { product_id: button.getAttribute('data-product-sync') }).then(function (result) {
+            function sync(confirmed) {
+                var data = { product_id: button.getAttribute('data-product-sync') };
+                if (confirmed && conflict) {
+                    data.confirmation = conflict.confirmation;
+                }
+                button.disabled = true;
+                replace.disabled = true;
+                button.textContent = t.syncing;
+                post('sync_product', data).then(function (result) {
                     button.disabled = false;
+                    replace.disabled = false;
                     button.textContent = t.sync;
                     if (result.ok) {
                         try {
                             sessionStorage.setItem(storageKey, result.data.message);
                             window.location.reload();
                         } catch (ignore) {
+                            conflictBox.hidden = true;
                             say(message, result.data.message, 'good');
                         }
                     } else {
+                        conflict = result.data.conflict || null;
+                        conflictBox.hidden = !conflict;
+                        if (conflict) {
+                            var rows = (conflict.changes || []).map(function (change) {
+                                var oldName = change.old_name || t.unknownProduct;
+                                var oldSku = change.old_sku ? ' (' + change.old_sku + ')' : '';
+                                var newName = change.new_name || t.unknownProduct;
+                                return t.currentProduct + ': ' + oldName + oldSku + ' — ' + t.productId + ' ' + change.old_id + '\n'
+                                    + t.newProduct + ': ' + newName + ' (' + change.new_sku + ') — ' + t.productId + ' ' + change.new_id;
+                            });
+                            if (conflict.old_group && conflict.old_group !== conflict.new_group) {
+                                rows.push(t.groupChanged + ': ' + conflict.old_group + ' → ' + (conflict.new_group || '—'));
+                            }
+                            details.textContent = rows.join('\n\n');
+                        }
                         say(message, result.data.message, 'bad');
                     }
                 }).catch(function (error) {
                     button.disabled = false;
+                    replace.disabled = false;
                     button.textContent = t.sync;
                     say(message, error.message, 'bad');
                 });
-            });
+            }
+            button.addEventListener('click', function () { sync(false); });
+            replace.addEventListener('click', function () { sync(true); });
         });
 
         var test = $('[data-settings="test"]');
