@@ -25,6 +25,8 @@ use WPDorna\Sync\ProductLinkReporter;
 use WPDorna\Sync\ProductWriter;
 use WPDorna\Sync\ScheduledFullSync;
 use WPDorna\Sync\SingleSync;
+use WPDorna\Sync\VariationDisconnect;
+use WPDorna\Sync\VariationConnect;
 
 /**
  * The plugin's collaborators, wired once. Plain composition: each class receives
@@ -46,6 +48,8 @@ class Services
     public $full_sync;
     public $incremental;
     public $single;
+    public $variation_disconnect;
+    public $variation_connect;
     public $invoices;
     public $retry;
     public $importer;
@@ -74,6 +78,8 @@ class Services
         $this->full_sync   = new FullSync($this->client, $this->writer, $this->lock, $this->logger, $this->settings, $this->product_links);
         $this->incremental = new IncrementalSync($this->client, $this->writer, $this->full_sync, $this->lock, $this->logger, $this->product_links);
         $this->single      = new SingleSync($this->client, $this->writer, $this->product_links, $this->lock);
+        $this->variation_disconnect = new VariationDisconnect($this->product_links, $this->lock);
+        $this->variation_connect = new VariationConnect($this->client, $this->writer, $this->product_links, $this->lock);
         $this->invoices    = new InvoiceService($this->client, $this->lock, $this->logger);
         $this->retry       = new RetryService($this->invoices, $this->lock);
         $this->importer    = new ImportService($this->client, $this->writer, $this->logger);

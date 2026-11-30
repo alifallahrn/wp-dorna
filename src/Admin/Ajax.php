@@ -21,7 +21,7 @@ class Ajax
 
     public function register()
     {
-        foreach (array('test_connection', 'full_sync', 'import_scan', 'import_list', 'import_product', 'sync_product', 'send_order', 'unsent_orders', 'clear_logs', 'save_schedule', 'wizard_step', 'wizard_finish') as $action) {
+        foreach (array('test_connection', 'full_sync', 'import_scan', 'import_list', 'import_product', 'sync_product', 'disconnect_variation', 'search_variation_products', 'connect_variation', 'send_order', 'unsent_orders', 'clear_logs', 'save_schedule', 'wizard_step', 'wizard_finish') as $action) {
             add_action('wp_ajax_wp_dorna_' . $action, array($this, $action));
         }
     }
@@ -125,10 +125,65 @@ class Ajax
         }
         $confirmed = $this->input('confirmation');
         $result = $this->services->single->sync($productId, $confirmed);
-        if (is_wp_error($result) && $result->get_error_code() === 'product_link_conflict') {
-            wp_send_json_error(array('message' => $result->get_error_message(), 'conflict' => $result->get_error_data()));
+        $summary = $this->services->single->last_summary();
+        if (is_wp_error($result)) {
+            $error = array('message' => $result->get_error_message(), 'summary' => $summary);
+            if ($result->get_error_code() === 'product_link_conflict') {
+                $error['conflict'] = $result->get_error_data();
+            }
+            wp_send_json_error($error);
         }
-        $this->respond($result, array('message' => __('محصول از درنا بروزرسانی شد.', 'wp-dorna')));
+        wp_send_json_success(array('message' => __('بروزرسانی انجام شد.', 'wp-dorna'), 'summary' => $summary));
+    }
+
+    public function search_variation_products()
+    {
+        $this->guard();
+        $parentId = (int) $this->input('product_id');
+        $variationId = (int) $this->input('variation_id');
+        $targetId = $variationId > 0 ? $variationId : $parentId;
+        $variation = wc_get_product($targetId);
+        if (!current_user_can('edit_post', $parentId) || !current_user_can('edit_post', $targetId)
+            || !$variation || ($variationId > 0 && (!$variation->is_type('variation') || (int) $variation->get_parent_id() !== $parentId))
+            || ($variationId === 0 && !$variation->is_type('simple'))) {
+            wp_send_json_error(array('message' => __('اجازه ویرایش این مدل را ندارید.', 'wp-dorna')), 403);
+        }
+        $result = $this->services->variation_connect->search($this->input('query'));
+        $this->respond($result, is_wp_error($result) ? array() : $result);
+    }
+
+    public function connect_variation()
+    {
+        $this->guard();
+        $parentId = (int) $this->input('product_id');
+        $variationId = (int) $this->input('variation_id');
+        if (!current_user_can('edit_post', $parentId) || !current_user_can('edit_post', $variationId > 0 ? $variationId : $parentId)) {
+            wp_send_json_error(array('message' => __('اجازه ویرایش این مدل را ندارید.', 'wp-dorna')), 403);
+        }
+        $result = $this->services->variation_connect->connect($parentId, $variationId, (int) $this->input('dorna_id'), $this->input('sku'));
+        if (is_wp_error($result)) {
+            $this->respond($result);
+        }
+        if (!empty($result['stock_held'])) {
+            $result['message'] = __('اتصال و قیمت ثبت شد؛ موجودی به‌دلیل سفارش ارسال‌نشده به درنا تغییر نکرد.', 'wp-dorna');
+        } elseif (empty($result['stock_available'])) {
+            $result['message'] = __('اتصال و قیمت ثبت شد؛ موجودی از درنا دریافت نشد و تغییر نکرد.', 'wp-dorna');
+        } else {
+            $result['message'] = __('اتصال ثبت و قیمت و موجودی از درنا بروزرسانی شد.', 'wp-dorna');
+        }
+        wp_send_json_success($result);
+    }
+
+    public function disconnect_variation()
+    {
+        $this->guard();
+        $parentId = (int) $this->input('product_id');
+        $variationId = (int) $this->input('variation_id');
+        if (!current_user_can('edit_post', $parentId) || !current_user_can('edit_post', $variationId > 0 ? $variationId : $parentId)) {
+            wp_send_json_error(array('message' => __('اجازه ویرایش این مدل را ندارید.', 'wp-dorna')), 403);
+        }
+        $result = $this->services->variation_disconnect->disconnect($parentId, $variationId, (int) $this->input('dorna_id'));
+        $this->respond($result, array('message' => __('اتصال قطع و کد کالا پاک شد.', 'wp-dorna')));
     }
 
     public function send_order()

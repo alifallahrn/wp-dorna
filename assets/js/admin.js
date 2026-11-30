@@ -408,67 +408,357 @@
     /* ───────────── product, settings, logs ───────────── */
     function misc() {
         $all('[data-product-sync]').forEach(function (button) {
-            var message = $('[data-box-message]', button.parentNode);
-            var conflictBox = $('[data-link-conflict]', button.parentNode);
-            var details = $('[data-link-details]', button.parentNode);
-            var replace = $('[data-link-replace]', button.parentNode);
-            var storageKey = 'wpDornaProductSync:' + button.getAttribute('data-product-sync');
+            var box = button.closest('[data-immediate-sync]');
+            var dialog = $('[data-sync-dialog]', box);
+            var confirm = $('[data-sync-confirm]', box);
+            var cancel = $('[data-sync-cancel]', box);
+            var close = $('[data-sync-close]', box);
+            var intro = $('[data-sync-intro]', box);
+            var resultBox = $('[data-sync-result]', box);
+            var message = $('[data-sync-message]', box);
+            var summaryBox = $('[data-sync-summary]', box);
+            var reloadHint = $('[data-sync-reload-hint]', box);
+            var conflictBox = $('[data-link-conflict]', box);
+            var details = $('[data-link-details]', box);
+            var replace = $('[data-link-replace]', box);
+            var initialConfirm = confirm.textContent;
+            var initialCancel = cancel.textContent;
             var conflict = null;
-            try {
-                var savedMessage = sessionStorage.getItem(storageKey);
-                if (savedMessage) {
-                    sessionStorage.removeItem(storageKey);
-                    say(message, savedMessage, 'good');
-                }
-            } catch (ignore) {}
+            var busy = false;
+            var mustReload = false;
 
+            function closeOrReload() {
+                if (busy) { return; }
+                if (mustReload) { window.location.reload(); return; }
+                dialog.close();
+                button.focus();
+            }
+            function showResult(text, summary, error, uncertain) {
+                summary = summary || {};
+                resultBox.hidden = false;
+                resultBox.classList.toggle('is-error', !!error);
+                message.textContent = text || '';
+                summaryBox.textContent = '';
+                var counts = [
+                    ['updated', t.syncUpdated],
+                    ['stock_held', t.syncStockHeld],
+                    ['stock_missing', t.syncStockMissing]
+                ];
+                counts.forEach(function (entry) {
+                    var count = Number(summary[entry[0]] || 0);
+                    if (!count) { return; }
+                    var line = document.createElement('p');
+                    line.textContent = entry[1] + ': ' + fa(count);
+                    summaryBox.appendChild(line);
+                });
+                mustReload = !!uncertain || Number(summary.updated || 0) > 0;
+                reloadHint.hidden = !mustReload;
+                reloadHint.textContent = mustReload ? t.syncReloadHint : '';
+                cancel.textContent = mustReload ? t.syncReload : initialCancel;
+                cancel.classList.toggle('is-primary', mustReload);
+                cancel.classList.toggle('is-ghost', !mustReload);
+                confirm.hidden = mustReload || !!conflict;
+                if (mustReload) { cancel.focus(); }
+            }
             function sync(confirmed) {
                 var data = { product_id: button.getAttribute('data-product-sync') };
-                if (confirmed && conflict) {
-                    data.confirmation = conflict.confirmation;
-                }
-                button.disabled = true;
+                if (confirmed && conflict) { data.confirmation = conflict.confirmation; }
+                busy = true;
+                confirm.disabled = true;
+                cancel.disabled = true;
+                close.disabled = true;
                 replace.disabled = true;
-                button.textContent = t.syncing;
+                confirm.textContent = t.syncing;
                 post('sync_product', data).then(function (result) {
-                    button.disabled = false;
+                    busy = false;
+                    confirm.disabled = false;
+                    cancel.disabled = false;
+                    close.disabled = false;
                     replace.disabled = false;
-                    button.textContent = t.sync;
-                    if (result.ok) {
-                        try {
-                            sessionStorage.setItem(storageKey, result.data.message);
-                            window.location.reload();
-                        } catch (ignore) {
-                            conflictBox.hidden = true;
-                            say(message, result.data.message, 'good');
+                    confirm.textContent = initialConfirm;
+                    conflict = result.ok ? null : (result.data.conflict || null);
+                    conflictBox.hidden = !conflict;
+                    if (conflict) {
+                        var rows = (conflict.changes || []).map(function (change) {
+                            var oldName = change.old_name || t.unknownProduct;
+                            var oldSku = change.old_sku ? ' (' + change.old_sku + ')' : '';
+                            var newName = change.new_name || t.unknownProduct;
+                            return t.currentProduct + ': ' + oldName + oldSku + ' — ' + t.productId + ' ' + change.old_id + '\n'
+                                + t.newProduct + ': ' + newName + ' (' + change.new_sku + ') — ' + t.productId + ' ' + change.new_id;
+                        });
+                        if (conflict.old_group && conflict.old_group !== conflict.new_group) {
+                            rows.push(t.groupChanged + ': ' + conflict.old_group + ' → ' + (conflict.new_group || '—'));
                         }
-                    } else {
-                        conflict = result.data.conflict || null;
-                        conflictBox.hidden = !conflict;
-                        if (conflict) {
-                            var rows = (conflict.changes || []).map(function (change) {
-                                var oldName = change.old_name || t.unknownProduct;
-                                var oldSku = change.old_sku ? ' (' + change.old_sku + ')' : '';
-                                var newName = change.new_name || t.unknownProduct;
-                                return t.currentProduct + ': ' + oldName + oldSku + ' — ' + t.productId + ' ' + change.old_id + '\n'
-                                    + t.newProduct + ': ' + newName + ' (' + change.new_sku + ') — ' + t.productId + ' ' + change.new_id;
-                            });
-                            if (conflict.old_group && conflict.old_group !== conflict.new_group) {
-                                rows.push(t.groupChanged + ': ' + conflict.old_group + ' → ' + (conflict.new_group || '—'));
-                            }
-                            details.textContent = rows.join('\n\n');
-                        }
-                        say(message, result.data.message, 'bad');
+                        details.textContent = rows.join('\n\n');
                     }
-                }).catch(function (error) {
-                    button.disabled = false;
+                    intro.hidden = result.ok;
+                    showResult(result.data.message, result.data.summary, !result.ok, result.ok && !result.data.summary);
+                }).catch(function () {
+                    busy = false;
+                    confirm.disabled = false;
+                    cancel.disabled = false;
+                    close.disabled = false;
                     replace.disabled = false;
-                    button.textContent = t.sync;
-                    say(message, error.message, 'bad');
+                    confirm.textContent = initialConfirm;
+                    conflict = null;
+                    conflictBox.hidden = true;
+                    showResult(t.syncUncertain, {}, true, true);
                 });
             }
-            button.addEventListener('click', function () { sync(false); });
+            button.addEventListener('click', function () {
+                conflict = null;
+                mustReload = false;
+                intro.hidden = false;
+                resultBox.hidden = true;
+                conflictBox.hidden = true;
+                confirm.hidden = false;
+                cancel.textContent = initialCancel;
+                cancel.classList.remove('is-primary');
+                cancel.classList.add('is-ghost');
+                dialog.showModal();
+                confirm.focus();
+            });
+            confirm.addEventListener('click', function () { sync(false); });
             replace.addEventListener('click', function () { sync(true); });
+            cancel.addEventListener('click', closeOrReload);
+            close.addEventListener('click', closeOrReload);
+            dialog.addEventListener('cancel', function (event) { event.preventDefault(); closeOrReload(); });
+            dialog.addEventListener('click', function (event) {
+                if (event.target !== dialog || busy) { return; }
+                var bounds = dialog.getBoundingClientRect();
+                if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) { closeOrReload(); }
+            });
+        });
+
+        // WooCommerce loads variations asynchronously; place the control immediately below each SKU.
+        function placeVariationLinks(root) {
+            $all('[data-variation-link]', root).forEach(function (box) {
+                var row = box.closest('.woocommerce_variation');
+                var sku = row && row.querySelector('input[name^="variable_sku["]');
+                var field = sku && sku.closest('.form-field');
+                if (field && field.nextElementSibling !== box) {
+                    field.insertAdjacentElement('afterend', box);
+                }
+            });
+        }
+        var variationsPanel = $('#variable_product_options');
+        if (variationsPanel) {
+            placeVariationLinks(variationsPanel);
+            new MutationObserver(function () { placeVariationLinks(variationsPanel); }).observe(variationsPanel, { childList: true, subtree: true });
+        }
+
+        // Search and connect inside dynamically loaded WooCommerce variation rows.
+        document.addEventListener('click', function (event) {
+            var action = event.target.closest('[data-connect-open], [data-dialog-close], [data-search-submit], [data-connect-confirm], [data-connect-cancel], [data-product-choice]');
+            if (!action) { return; }
+            var box = action.closest('[data-variation-link]');
+            var panel = $('[data-search-panel]', box);
+            var input = $('[data-search-input]', box);
+            var results = $('[data-search-results]', box);
+            var info = $('[data-search-message]', box);
+            var selection = $('[data-search-selection]', box);
+            var parentId = box.getAttribute('data-product-id');
+            var variationId = box.getAttribute('data-variation-id');
+            if (action.hasAttribute('data-connect-open')) {
+                var row = box.closest('.woocommerce_variation');
+                var currentSku = row ? row.querySelector('input[name^="variable_sku["]') : document.querySelector('#_sku');
+                if (!input.value && currentSku) { input.value = currentSku.value; }
+                box.wpDornaOpener = action;
+                if (!panel.wpDornaInitialized) {
+                    panel.wpDornaInitialized = true;
+                    panel.addEventListener('cancel', function (e) {
+                        e.preventDefault();
+                        if (!$('[data-connect-confirm]', box).disabled) {
+                            panel.close();
+                            if (box.wpDornaOpener) { box.wpDornaOpener.focus(); }
+                        }
+                    });
+                    panel.addEventListener('close', function () {
+                        if (panel.open) { return; }
+                        box.wpDornaSearchSequence = (box.wpDornaSearchSequence || 0) + 1;
+                        var searchButton = $('[data-search-submit]', box);
+                        searchButton.disabled = false;
+                        searchButton.textContent = t.searchProducts;
+                        selection.hidden = true;
+                        results.hidden = false;
+                        box.wpDornaSelection = null;
+                        if (box.wpDornaOpener && box.wpDornaOpener.offsetParent !== null) { box.wpDornaOpener.focus(); }
+                    });
+                    panel.addEventListener('click', function (e) {
+                        if (e.target !== panel || $('[data-connect-confirm]', box).disabled) { return; }
+                        var bounds = panel.getBoundingClientRect();
+                        if (e.clientX < bounds.left || e.clientX > bounds.right || e.clientY < bounds.top || e.clientY > bounds.bottom) { panel.close(); if (box.wpDornaOpener) { box.wpDornaOpener.focus(); } }
+                    });
+                }
+                panel.showModal();
+                input.focus();
+                return;
+            }
+            if (action.hasAttribute('data-dialog-close')) {
+                if (!$('[data-connect-confirm]', box).disabled) { panel.close(); if (box.wpDornaOpener) { box.wpDornaOpener.focus(); } }
+                return;
+            }
+            if (action.hasAttribute('data-connect-cancel')) {
+                box.wpDornaSelection = null;
+                selection.hidden = true;
+                results.hidden = false;
+                return;
+            }
+            if (action.hasAttribute('data-product-choice')) {
+                var chosen = box.wpDornaProducts && box.wpDornaProducts[Number(action.getAttribute('data-product-choice'))];
+                if (!chosen) { return; }
+                box.wpDornaSelection = chosen;
+                var chosenValues = chosen.variant_values && typeof chosen.variant_values === 'object' ? Object.keys(chosen.variant_values).map(function (key) { return key + ': ' + chosen.variant_values[key]; }).join('، ') : '';
+                $('[data-selected-label]', box).textContent = chosen.name + ' — ' + t.productCode + ': ' + chosen.sku + (chosenValues ? ' — ' + chosenValues : '');
+                results.hidden = true;
+                selection.hidden = false;
+                $('[data-connect-confirm]', box).focus();
+                return;
+            }
+            if (action.hasAttribute('data-search-submit')) {
+                var query = input.value.trim();
+                var sequence = (box.wpDornaSearchSequence || 0) + 1;
+                box.wpDornaSearchSequence = sequence;
+                action.disabled = true;
+                action.textContent = t.searchingProducts;
+                selection.hidden = true;
+                results.hidden = false;
+                results.textContent = '';
+                say(info, '');
+                post('search_variation_products', { product_id: parentId, variation_id: variationId, query: query }).then(function (response) {
+                    if (box.wpDornaSearchSequence !== sequence) { return; }
+                    action.disabled = false;
+                    action.textContent = t.searchProducts;
+                    if (!response.ok) { say(info, response.data.message, 'bad'); return; }
+                    var products = Array.isArray(response.data.products) ? response.data.products : [];
+                    box.wpDornaProducts = products;
+                    if (!products.length) { say(info, t.noProducts); return; }
+                    products.forEach(function (product, index) {
+                        var item = document.createElement('div');
+                        item.className = 'wpd-variation-search__result';
+                        var label = document.createElement('div');
+                        var name = document.createElement('strong');
+                        name.textContent = product.name;
+                        var detail = document.createElement('small');
+                        var values = product.variant_values && typeof product.variant_values === 'object' ? Object.keys(product.variant_values).map(function (key) { return key + ': ' + product.variant_values[key]; }).join('، ') : '';
+                        detail.textContent = t.productCode + ': ' + product.sku + (values ? ' — ' + values : '');
+                        label.appendChild(name);
+                        label.appendChild(detail);
+                        item.appendChild(label);
+                        var linkedElsewhere = product.linked_product_id && (String(product.linked_product_id) !== parentId || String(product.linked_variation_id || '') !== (variationId === '0' ? '' : variationId));
+                        if (linkedElsewhere) {
+                            var link = document.createElement('a');
+                            link.href = cfg.productEditUrl + encodeURIComponent(product.linked_product_id) + '&action=edit';
+                            link.textContent = t.connectedElsewhere + ' — ' + t.viewProduct;
+                            link.target = '_blank';
+                            link.rel = 'noopener noreferrer';
+                            item.appendChild(link);
+                        } else {
+                            var choose = document.createElement('button');
+                            choose.type = 'button';
+                            choose.className = 'wpd-btn is-small';
+                            choose.setAttribute('data-product-choice', index);
+                            choose.textContent = t.chooseProduct;
+                            item.appendChild(choose);
+                        }
+                        results.appendChild(item);
+                    });
+                    if (response.data.has_more) { say(info, t.moreProducts); }
+                }).catch(function (error) {
+                    if (box.wpDornaSearchSequence !== sequence) { return; }
+                    action.disabled = false;
+                    action.textContent = t.searchProducts;
+                    say(info, error.message, 'bad');
+                });
+                return;
+            }
+            if (action.hasAttribute('data-connect-confirm') && box.wpDornaSelection) {
+                var selected = box.wpDornaSelection;
+                var cancel = $('[data-connect-cancel]', box);
+                var search = $('[data-search-submit]', box);
+                action.disabled = true;
+                cancel.disabled = true;
+                search.disabled = true;
+                input.disabled = true;
+                action.textContent = t.connecting;
+                say(info, '');
+                post('connect_variation', { product_id: parentId, variation_id: variationId, dorna_id: selected.id, sku: selected.sku }).then(function (response) {
+                    action.disabled = false;
+                    cancel.disabled = false;
+                    search.disabled = false;
+                    input.disabled = false;
+                    action.textContent = t.confirmConnect;
+                    if (!response.ok) { say(info, response.data.message, 'bad'); return; }
+                    var row = box.closest('.woocommerce_variation');
+                    var sku = row ? row.querySelector('input[name^="variable_sku["]') : document.querySelector('#_sku');
+                    if (sku) {
+                        sku.value = response.data.sku;
+                        sku.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                    $('[data-disconnect-variation]', box).setAttribute('data-dorna-id', response.data.id);
+                    $('[data-unconnected]', box).hidden = true;
+                    $('[data-connected]', box).hidden = false;
+                    panel.close();
+                    $('[data-disconnect-variation]', box).focus();
+                    selection.hidden = true;
+                    results.textContent = '';
+                    box.wpDornaSelection = null;
+                    say($('[data-variation-message]', box), response.data.message, 'good');
+                }).catch(function (error) {
+                    action.disabled = false;
+                    cancel.disabled = false;
+                    search.disabled = false;
+                    input.disabled = false;
+                    action.textContent = t.confirmConnect;
+                    say(info, error.message, 'bad');
+                });
+            }
+        });
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter' && event.target.matches('[data-search-input]')) {
+                event.preventDefault();
+                $('[data-search-submit]', event.target.closest('[data-variation-link]')).click();
+            }
+        });
+
+        // WooCommerce loads and paginates variations dynamically, so delegate clicks.
+        document.addEventListener('click', function (event) {
+            var button = event.target.closest('[data-disconnect-variation]');
+            if (!button || !window.confirm(t.confirmVariationDisconnect)) {
+                return;
+            }
+            var box = button.closest('[data-variation-link]');
+            var message = $('[data-variation-message]', box);
+            button.disabled = true;
+            button.textContent = t.disconnecting;
+            post('disconnect_variation', {
+                product_id: button.getAttribute('data-product-id'),
+                variation_id: button.getAttribute('data-disconnect-variation'),
+                dorna_id: button.getAttribute('data-dorna-id')
+            }).then(function (result) {
+                if (!result.ok) {
+                    button.disabled = false;
+                    button.textContent = t.disconnectVariation;
+                    say(message, result.data.message, 'bad');
+                    return;
+                }
+                var variation = button.closest('.woocommerce_variation');
+                var sku = variation ? variation.querySelector('input[name^="variable_sku["]') : document.querySelector('#_sku');
+                if (sku) {
+                    sku.value = '';
+                    sku.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+                $('[data-connected]', box).hidden = true;
+                $('[data-unconnected]', box).hidden = false;
+                button.disabled = false;
+                button.textContent = t.disconnectVariation;
+                button.setAttribute('data-dorna-id', '0');
+                say(message, result.data.message, 'good');
+            }).catch(function (error) {
+                button.disabled = false;
+                button.textContent = t.disconnectVariation;
+                say(message, error.message, 'bad');
+            });
         });
 
         var test = $('[data-settings="test"]');
