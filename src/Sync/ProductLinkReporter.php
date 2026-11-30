@@ -110,6 +110,64 @@ class ProductLinkReporter
         }
     }
 
+    /** Register the selected variation immediately; do not mistake an older queued batch for confirmation. */
+    public function connect_variation(array $link)
+    {
+        if (!$this->lock->acquire(self::LOCK, 5 * MINUTE_IN_SECONDS)) {
+            return new WP_Error('links_busy', __('گزارش اتصال کالاها در حال انجام است؛ دوباره تلاش کنید.', 'wp-dorna'));
+        }
+        try {
+            $response = $this->client->post_data('site/product-sync', array('items' => array($link)));
+            if (is_wp_error($response)) {
+                return new WP_Error('link_unconfirmed', __('درنا اتصال را تأیید نکرد؛ دوباره همین کالا را انتخاب کنید.', 'wp-dorna'));
+            }
+            if (!isset($response['matched']) || (int) $response['matched'] !== 1 || !empty($response['conflicts']) || !empty($response['ignored'])) {
+                return new WP_Error('link_conflict', __('اتصال ثبت نشد؛ ممکن است کالا یا گروه آن به محصول دیگری در سایت متصل باشد.', 'wp-dorna'));
+            }
+            $pending = $this->pending();
+            foreach ($pending as $key => $item) {
+                if ((int) ($item['woo_product_id'] ?? 0) === (int) $link['woo_product_id'] && (int) ($item['woo_variation_id'] ?? 0) === (int) ($link['woo_variation_id'] ?? 0)) {
+                    unset($pending[$key]);
+                }
+            }
+            update_option(self::OPTION, $pending, false);
+            return true;
+        } finally {
+            $this->lock->release(self::LOCK);
+        }
+    }
+
+    /** Confirm the unlink remotely and remove any queued report for this variation. */
+    public function unlink_variation($parentId, $variationId, $dornaId)
+    {
+        if (!$this->lock->acquire(self::LOCK, 5 * MINUTE_IN_SECONDS)) {
+            return new WP_Error('links_busy', __('گزارش اتصال کالاها در حال انجام است.', 'wp-dorna'));
+        }
+        try {
+            $response = $this->client->post_data('site/product-unlink', array(
+                'woo_product_id' => (int) $parentId,
+                'woo_variation_id' => (int) $variationId > 0 ? (int) $variationId : null,
+                'dorna_product_id' => (int) $dornaId,
+            ));
+            if (is_wp_error($response)) {
+                return $response;
+            }
+            if (empty($response['unlinked'])) {
+                return new WP_Error('unlink_unconfirmed', __('درنا قطع اتصال را تأیید نکرد.', 'wp-dorna'));
+            }
+            $pending = $this->pending();
+            foreach ($pending as $key => $item) {
+                if ((int) ($item['woo_product_id'] ?? 0) === (int) $parentId && (int) ($item['woo_variation_id'] ?? 0) === (int) $variationId) {
+                    unset($pending[$key]);
+                }
+            }
+            update_option(self::OPTION, $pending, false);
+            return true;
+        } finally {
+            $this->lock->release(self::LOCK);
+        }
+    }
+
     public function pending_count()
     {
         return count($this->pending());

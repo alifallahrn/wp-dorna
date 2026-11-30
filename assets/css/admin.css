@@ -238,3 +238,85 @@ body.wpd-screen { background: #F9FAFB; }
 @media (prefers-reduced-motion: reduce) {
     .wpd *, .wpd *::before, .wpd *::after { transition: none !important; animation: none !important; }
 }
+
+/* Connection status inside WooCommerce's dynamically loaded variation rows. */
+.wpd.wpd-variation-link { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; clear: both; margin: 10px 0; padding: 10px 12px; border: 1px solid #cbe8d7; border-radius: 8px; background: #f1faf4; }
+.wpd-variation-link__state { color: #166534; font-weight: 600; }
+.wpd-variation-link__state small { display: inline-block; margin-inline-start: 6px; color: #475569; font-weight: 400; }
+.wpd.wpd-variation-link .wpd-note { flex-basis: 100%; margin: 0; }
+.wpd.wpd-variation-link [hidden] { display: none; }
+.wpd-variation-link__connected { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.wpd-variation-link__unconnected { width: 100%; }
+.wpd-variation-search { display: grid; gap: 8px; margin-top: 10px; }
+.wpd-variation-search label { font-weight: 600; }
+.wpd-variation-search__bar { display: flex; gap: 8px; }
+.wpd .wpd-variation-search__bar input { flex: 1; min-width: 0; }
+.wpd-variation-search__results { display: grid; gap: 6px; }
+.wpd-variation-search__result { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 8px; background: white; border: 1px solid #dbe5dd; border-radius: 6px; }
+.wpd-variation-search__result small { display: block; color: #475569; }
+.wpd-variation-search__selected { padding: 8px; border: 1px solid #b8d3f0; border-radius: 6px; background: #f4f9ff; }
+.wpd-variation-search__selected p { margin: 0 0 8px; }
+.wpd-simple-product-link { padding: 0 12px; }
+
+/* Product connection control and accessible native dialog. */
+.wpd.wpd-variation-link { display: block; clear: both; width: auto; margin: 8px 0 12px; padding: 0; border: 0; background: transparent; }
+.wpd-simple-product-link { padding: 0 12px; }
+.wpd-variation-link__connected { gap: 7px 12px; }
+.wpd-variation-link__state { display: inline-flex; align-items: center; gap: 6px; color: #18794e; font-size: 12px; font-weight: 600; }
+.wpd-variation-link__dot { width: 7px; height: 7px; border-radius: 50%; background: #22a06b; }
+.wpd .wpd-link-connect, .wpd .wpd-link-disconnect { font: inherit; font-size: 12px; font-weight: 650; line-height: 1.7; cursor: pointer; }
+.wpd .wpd-link-connect { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 4px 12px; border: 1px solid #bfcef3; border-radius: 9px; background: #edf3ff; color: #244fa9; }
+.wpd .wpd-link-connect:hover { border-color: #86a6e8; background: #e3edff; color: #173c8a; }
+.wpd .wpd-link-connect span { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 6px; background: #d4e3ff; font-size: 15px; line-height: 1; }
+.wpd .wpd-link-disconnect { padding: 1px 0; border: 0; background: transparent; color: #b42318; }
+.wpd .wpd-link-disconnect:hover { color: #851a12; text-decoration: underline; }
+.wpd dialog.wpd-connect-dialog { position: fixed; inset: 0; width: min(560px, calc(100vw - 32px)); max-width: none; max-height: min(720px, calc(100dvh - 32px)); margin: auto; padding: 0; border: 1px solid #e3e9f1; border-radius: 20px; background: #fff; color: #172033; box-shadow: 0 24px 80px rgba(15, 23, 42, .22); overflow: auto; }
+.wpd dialog.wpd-connect-dialog::backdrop { background: rgba(15, 23, 42, .58); backdrop-filter: blur(3px); }
+.wpd-connect-dialog__inner { min-width: 0; }
+.wpd-connect-dialog__header { display: flex; align-items: flex-start; gap: 14px; padding: 26px 28px 22px; border-bottom: 1px solid #edf0f4; }
+.wpd-connect-dialog__mark { display: grid; place-items: center; flex: 0 0 46px; height: 46px; border-radius: 14px; background: #eef4ff; color: #315fc3; }
+.wpd-connect-dialog__mark svg { width: 23px; height: 23px; }
+.wpd .wpd-connect-dialog__heading { flex: 1; min-width: 0; }
+.wpd .wpd-connect-dialog__heading h2, #wpbody-content .wpd .wpd-connect-dialog__heading h2 { margin: 0 0 4px; padding: 0; color: #172033; font-family: 'Vazirmatn', system-ui, 'Segoe UI', Tahoma, sans-serif; font-size: 17px; font-weight: 700; line-height: 1.7; }
+.wpd .wpd-connect-dialog__heading p { margin: 0; color: #6b778c; font-size: 12px; line-height: 1.9; }
+.wpd .wpd-connect-dialog__close { display: grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 9px; background: transparent; color: #8490a1; font-size: 23px; line-height: 1; cursor: pointer; }
+.wpd .wpd-connect-dialog__close:hover { background: #f2f5f9; color: #334155; }
+.wpd-connect-dialog__content { padding: 23px 28px 28px; }
+.wpd-connect-dialog__step { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; color: #23314c; font-size: 13px; font-weight: 700; }
+.wpd-connect-dialog__step span { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 8px; background: #edf3ff; color: #315fc3; font-size: 12px; }
+.wpd .wpd-connect-dialog__label { display: block; width: auto; float: none; margin: 0 0 7px; color: #45536a; font-size: 12px; font-weight: 600; }
+.wpd-connect-dialog .wpd-variation-search__bar { display: flex; gap: 9px; }
+.wpd .wpd-connect-dialog .wpd-variation-search__bar .wpd-input { flex: 1; min-width: 0; width: auto; height: 44px; border-color: #dbe3ee; border-radius: 11px; background: #fbfcfe; font-size: 13px; }
+.wpd .wpd-connect-dialog .wpd-variation-search__bar .wpd-btn { flex: none; height: 44px; padding-inline: 20px; }
+.wpd .wpd-connect-dialog__hint { margin: 8px 0 0; color: #7b879a; font-size: 11px; line-height: 1.9; }
+.wpd .wpd-connect-dialog__message { margin: 13px 0 0; line-height: 1.9; }
+.wpd-connect-dialog .wpd-variation-search__results { display: grid; gap: 8px; margin-top: 16px; }
+.wpd-connect-dialog .wpd-variation-search__result { padding: 12px 14px; border-color: #e6ebf2; border-radius: 12px; }
+.wpd-connect-dialog .wpd-variation-search__result strong { color: #27354c; font-size: 13px; }
+.wpd-connect-dialog .wpd-variation-search__result small { margin-top: 3px; color: #778397; font-size: 11px; }
+.wpd-connect-dialog .wpd-variation-search__selected { margin-top: 18px; padding: 16px; border-color: #dce8fb; border-radius: 14px; background: #f7faff; }
+.wpd-connect-dialog .wpd-variation-search__selected p[data-selected-label] { margin: 0; color: #253858; font-size: 13px; font-weight: 600; line-height: 2; }
+.wpd-connect-dialog__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+@media (max-width: 480px) {
+    .wpd dialog.wpd-connect-dialog { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); border-radius: 17px; }
+    .wpd-connect-dialog__header { padding: 20px 18px 17px; gap: 10px; }
+    .wpd-connect-dialog__content { padding: 19px 18px 22px; }
+    .wpd .wpd-connect-dialog .wpd-variation-search__bar .wpd-btn { padding-inline: 13px; }
+}
+
+/* Immediate update confirmation and result. */
+.wpd.wpd-box .wpd-immediate-dialog .wpd-btn { width: auto; }
+.wpd-immediate-dialog .wpd-sync-intro { color: #42516a; font-size: 13px; line-height: 2; }
+.wpd .wpd-immediate-dialog .wpd-sync-intro p { margin: 0; }
+.wpd .wpd-immediate-dialog .wpd-sync-intro__notice { margin-top: 14px; padding: 12px 14px; border: 1px solid #f1e3ba; border-radius: 11px; background: #fffbef; color: #785b1c; font-size: 12px; }
+.wpd-immediate-dialog .wpd-sync-result { margin-top: 16px; padding: 14px 16px; border: 1px solid #cfe8d7; border-radius: 12px; background: #f2faf5; color: #17633c; font-size: 13px; line-height: 2; }
+.wpd-immediate-dialog .wpd-sync-result.is-error { border-color: #f1d1cd; background: #fff7f6; color: #9b2c22; }
+.wpd .wpd-immediate-dialog .wpd-sync-result p { margin: 4px 0 0; }
+.wpd-immediate-dialog .wpd-sync-conflict { margin-top: 14px; padding: 14px; border: 1px solid #eadbb8; border-radius: 12px; background: #fffaf0; font-size: 12px; line-height: 2; }
+.wpd .wpd-immediate-dialog .wpd-sync-conflict p { margin: 0 0 8px; white-space: pre-line; }
+
+.wpd.wpd-box[data-immediate-sync] { padding: 4px 10px 8px; }
+.wpd.wpd-box .wpd-immediate-trigger { min-height: 38px; height: auto; gap: 7px; margin-top: 8px; padding: 8px 12px; border: 1px solid #b8cdf6; border-radius: 10px; background: #edf4ff; color: #1d4eae; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.wpd.wpd-box .wpd-immediate-trigger:hover { border-color: #86a9e9; background: #e1edff; color: #153f94; }
+.wpd.wpd-box .wpd-immediate-trigger:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.wpd-immediate-trigger__icon { flex: none; width: 16px; height: 16px; }

@@ -16,6 +16,7 @@ class SingleSync
     private $writer;
     private $product_links;
     private $lock;
+    private $last_summary = array();
 
     public function __construct(Client $client, ProductWriter $writer, ProductLinkReporter $product_links, Lock $lock)
     {
@@ -30,6 +31,7 @@ class SingleSync
      */
     public function sync($product_id, $confirmation = '')
     {
+        $this->last_summary = array('updated' => 0, 'stock_held' => 0, 'stock_missing' => 0);
         if (!$this->lock->acquire(IncrementalSync::LOCK, 10 * MINUTE_IN_SECONDS)) {
             return new WP_Error('sync_busy', __('همگام‌سازی دیگری در حال انجام است؛ کمی بعد دوباره تلاش کنید.', 'wp-dorna'));
         }
@@ -47,6 +49,12 @@ class SingleSync
         }
     }
 
+    /** Counts from this request, including writes made before a reporting error. */
+    public function last_summary()
+    {
+        return $this->last_summary;
+    }
+
     private function sync_locked($product_id, $confirmation)
     {
         $product = wc_get_product($product_id);
@@ -57,6 +65,24 @@ class SingleSync
         $targets = $variable ? array_filter(array_map('wc_get_product', $product->get_children())) : array($product);
         if (!$targets) {
             return new WP_Error('no_sku', __('این محصول متغیر، مدل ندارد.', 'wp-dorna'));
+        }
+
+        $skipped = array();
+        if ($variable) {
+            $selected = array();
+            foreach ($targets as $target) {
+                if (trim((string) $target->get_sku('edit')) === '') {
+                    $skipped[] = $target;
+                } else {
+                    $selected[] = $target;
+                }
+            }
+            $targets = $selected;
+            if (!$targets) {
+                return new WP_Error('no_sku', __('هیچ مدلی کد کالا ندارد. کد مدل‌های موردنظر را وارد و محصول را ذخیره کنید.', 'wp-dorna'));
+            }
+        } elseif (trim((string) $product->get_sku('edit')) === '') {
+            return new WP_Error('no_sku', __('برای این محصول کد کالا وارد و محصول را ذخیره کنید.', 'wp-dorna'));
         }
 
         $items = array();
@@ -91,10 +117,7 @@ class SingleSync
             }
         }
         foreach ($targets as $target) {
-            $sku = trim((string) $target->get_sku());
-            if ($sku === '') {
-                return new WP_Error('no_sku', __('همه مدل‌ها باید کد کالا داشته باشند. کدها را وارد و محصول را ذخیره کنید.', 'wp-dorna'));
-            }
+            $sku = trim((string) $target->get_sku('edit'));
             $data = $this->client->get_data(Client::PRODUCT_BY_SKU_ENDPOINT . '/' . rawurlencode($sku));
             if (is_wp_error($data)) {
                 $status = $data->get_error_data();
@@ -140,6 +163,13 @@ class SingleSync
         }
         $newGroup = $variable ? (int) array_key_first($groups) : 0;
         $relink = $changes !== array() || ($oldGroup > 0 && $oldGroup !== $newGroup) || ($localGroup > 0 && $localGroup !== $newGroup);
+        if ($variable && (($oldGroup > 0 && $oldGroup !== $newGroup) || ($localGroup > 0 && $localGroup !== $newGroup))) {
+            foreach ($skipped as $target) {
+                if ((int) get_post_meta($target->get_id(), ProductWriter::META_PRODUCT, true) > 0 || isset($remote[(int) $target->get_id()])) {
+                    return new WP_Error('linked_variation_skipped', __('گروه درنا در حال تغییر است، اما بعضی مدل‌های بدون کد هنوز به گروه قبلی متصل‌اند. برای بررسی همه اتصال‌ها، کد آن مدل‌ها را نیز وارد و محصول را ذخیره کنید.', 'wp-dorna'));
+                }
+            }
+        }
         $snapshot = array('product' => (int) $product_id, 'old_group' => $oldGroup, 'local_group' => $localGroup, 'new_group' => $newGroup, 'items' => array());
         foreach ($items as $item) {
             $snapshot['items'][] = array((int) $item['target']->get_id(), $item['old'], $item['local'], $item['remote'], $item['new'], (string) $item['data']['sku']);
@@ -171,8 +201,15 @@ class SingleSync
         $pending = $this->writer->pending_invoice_product_ids();
         foreach ($items as $item) {
             $target = $item['target'];
-            $this->writer->fill($target, $item['data'], $currency, !isset($pending[$target->get_id()]));
+            $held = isset($pending[$target->get_id()]);
+            $this->writer->fill($target, $item['data'], $currency, !$held);
             $target->save();
+            $this->last_summary['updated']++;
+            if ($held) {
+                $this->last_summary['stock_held']++;
+            } elseif (!isset($item['data']['stock']) || !is_numeric($item['data']['stock'])) {
+                $this->last_summary['stock_missing']++;
+            }
             update_post_meta($target->get_id(), ProductWriter::META_PRODUCT, $item['new']);
         }
         if ($variable && $newGroup > 0) {
