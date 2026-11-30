@@ -27,7 +27,7 @@ define('WP_DORNA_VERSION', '1.9.3');
 define('WP_DORNA_FILE', __FILE__);
 define('WP_DORNA_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('WP_DORNA_PLUGIN_URL', plugin_dir_url(__FILE__));
-define('WP_DORNA_API_URL', 'http://dornaapp.localhost:8000/api/v1/');
+define('WP_DORNA_API_URL', 'https://my.dornaapp.ir/api/v1/');
 define('WP_DORNA_OPTION_NAME', 'wp_dorna_settings');
 
 spl_autoload_register(function ($class) {
