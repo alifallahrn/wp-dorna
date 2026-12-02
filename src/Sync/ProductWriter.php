@@ -20,6 +20,12 @@ class ProductWriter
     /** The Dorna product id; after the first publish/sync the match no longer depends on the SKU. */
     const META_PRODUCT = '_dorna_product_id';
 
+    /** Explicitly disconnected products must not be matched by SKU again. */
+    const META_DISCONNECTED = '_dorna_sync_disconnected';
+
+    /** Specific Dorna products that must not be matched to this Woo item. */
+    const META_EXCLUDED_PRODUCTS = '_dorna_excluded_product_ids';
+
     private $logger;
 
     public function __construct(Logger $logger)
@@ -41,7 +47,10 @@ class ProductWriter
             WHERE pm.meta_key = '_sku'
               AND pm.meta_value <> ''
               AND p.post_type IN ('product', 'product_variation')
-              AND p.post_status <> 'trash'"
+              AND p.post_status <> 'trash'
+              AND NOT EXISTS (SELECT 1 FROM {$wpdb->postmeta} disconnected
+                  WHERE disconnected.post_id = p.ID AND disconnected.meta_key = '_dorna_sync_disconnected'
+                    AND disconnected.meta_value = '1')"
         );
 
         $map = array();
@@ -70,7 +79,10 @@ class ProductWriter
             WHERE pm.meta_key = '" . self::META_PRODUCT . "'
               AND pm.meta_value <> ''
               AND p.post_type IN ('product', 'product_variation')
-              AND p.post_status <> 'trash'"
+              AND p.post_status <> 'trash'
+              AND NOT EXISTS (SELECT 1 FROM {$wpdb->postmeta} disconnected
+                  WHERE disconnected.post_id = p.ID AND disconnected.meta_key = '_dorna_sync_disconnected'
+                    AND disconnected.meta_value = '1')"
         );
 
         $map = array();
@@ -81,6 +93,29 @@ class ProductWriter
             }
         }
 
+        return $map;
+    }
+
+    public function excluded_product_map(array $postIds)
+    {
+        $postIds = array_values(array_unique(array_filter(array_map('intval', $postIds))));
+        if (!$postIds) {
+            return array();
+        }
+        global $wpdb;
+        $placeholders = implode(',', array_fill(0, count($postIds), '%d'));
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s AND post_id IN ({$placeholders})",
+            array_merge(array(self::META_EXCLUDED_PRODUCTS), $postIds)
+        ));
+        $map = array();
+        foreach ((array) $rows as $row) {
+            foreach ((array) maybe_unserialize($row->meta_value) as $id) {
+                if ((int) $id > 0) {
+                    $map[(int) $row->post_id][(int) $id] = true;
+                }
+            }
+        }
         return $map;
     }
 
@@ -124,6 +159,15 @@ class ProductWriter
 
         $map = $this->sku_map();
         $dorna = $this->dorna_map();
+        $candidateIds = array();
+        foreach ($products as $key => $data) {
+            $id = isset($data['id']) ? (int) $data['id'] : 0;
+            $matches = $id > 0 && !empty($dorna[$id]) ? $dorna[$id] : (isset($map[$key]) ? $map[$key] : array());
+            foreach ($matches as $match) {
+                $candidateIds[(int) $match] = true;
+            }
+        }
+        $excluded = $this->excluded_product_map(array_keys($candidateIds));
 
         foreach ($inactive as $key => $sku) {
             if (isset($map[$key])) {
@@ -139,6 +183,9 @@ class ProductWriter
         foreach ($products as $key => $data) {
             $dornaId = isset($data['id']) ? (int) $data['id'] : 0;
             $ids = $dornaId > 0 && !empty($dorna[$dornaId]) ? $dorna[$dornaId] : (isset($map[$key]) ? $map[$key] : array());
+            $ids = array_values(array_filter($ids, function ($id) use ($excluded, $dornaId) {
+                return empty($excluded[(int) $id][$dornaId]);
+            }));
 
             if ($ids === array()) {
                 $stats['missing']++;

@@ -23,6 +23,8 @@ namespace WPDorna\Sync {
     class FullSync { const LOCK = 'full_sync'; }
     class ProductWriter {
         const META_PRODUCT = '_dorna_product_id';
+        const META_DISCONNECTED = '_dorna_sync_disconnected';
+        const META_EXCLUDED_PRODUCTS = '_dorna_excluded_product_ids';
         public $filled = array();
         public function pending_invoice_product_ids() { return array(); }
         public function fill($product, $data, $currency, $stock) { $this->filled[] = $product->get_id(); }
@@ -78,6 +80,9 @@ namespace {
     check_sync('four of twelve variations sync even when parent has a SKU', $result === true && $writer->filled === array(2, 3, 4, 5) && count($reporter->links) === 4);
     check_sync('blank variations are not looked up, updated or linked', count($client->requests) === 5 && !isset($meta[6]['_dorna_product_id']) && !in_array('product-by-sku/PARENT-SKU', $client->requests, true));
     check_sync('summary reports the number of processed variations', $service->last_summary()['updated'] === 4 && $service->last_summary()['stock_held'] === 0);
+    $meta[2]['_dorna_excluded_product_ids'] = array(102); $before = count($writer->filled); $result = $service->sync(1);
+    check_sync('manual sync refuses to reconnect an excluded product', is_wp_error($result) && $result->get_error_code() === 'disconnected' && count($writer->filled) === $before);
+    unset($meta[2]['_dorna_excluded_product_ids']);
     $reporter->fail = true; $result = $service->sync(1);
     check_sync('reporting failure retains the count of already saved variations', is_wp_error($result) && $service->last_summary()['updated'] === 4);
     $reporter->fail = false;

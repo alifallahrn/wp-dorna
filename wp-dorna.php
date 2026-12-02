@@ -3,7 +3,7 @@
  * Plugin Name: WP Dorna
  * Plugin URI: https://github.com/alifallahrn/wp-dorna
  * Description: A WooCommerce integration plugin for the Dorna platform. It keeps product prices and stock in sync and sends orders to Dorna as invoices.
- * Version: 1.9.4
+ * Version: 1.9.7
  * Author: Ali Fallah
  * Author URI: https://dornaapp.ir
  * License: GPL2
@@ -21,9 +21,23 @@ if (! defined('WPINC')) {
     die;
 }
 
-require 'vendor/autoload.php';
+// WordPress can load another copy while an update is being installed.
+if (defined('WP_DORNA_FILE')) {
+    return;
+}
 
-define('WP_DORNA_VERSION', '1.9.4');
+// This is the only bundled dependency. Its own loader supports multiple copies,
+// whereas Composer's generated global initializer can collide during upgrades.
+$wpDornaUpdateLibrary = __DIR__ . '/vendor/yahnis-elsts/plugin-update-checker/plugin-update-checker.php';
+if (is_readable($wpDornaUpdateLibrary) && !class_exists('YahnisElsts\\PluginUpdateChecker\\v5p6\\PucFactory', false)) {
+    try {
+        require_once $wpDornaUpdateLibrary;
+    } catch (\Throwable $e) {
+        // The plugin can still run; an administrator is notified below.
+    }
+}
+
+define('WP_DORNA_VERSION', '1.9.7');
 define('WP_DORNA_FILE', __FILE__);
 define('WP_DORNA_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('WP_DORNA_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -59,5 +73,22 @@ add_action('before_woocommerce_init', function () {
     }
 });
 
-$updateChecker = PucFactory::buildUpdateChecker('https://github.com/alifallahrn/wp-dorna', __FILE__, 'wp-dorna');
-$updateChecker->getVcsApi()->enableReleaseAssets();
+$wpDornaUpdaterAvailable = false;
+if (class_exists(PucFactory::class)) {
+    try {
+        $wpDornaUpdateChecker = PucFactory::buildUpdateChecker('https://github.com/alifallahrn/wp-dorna', __FILE__, 'wp-dorna');
+        $wpDornaUpdateChecker->getVcsApi()->enableReleaseAssets();
+        $wpDornaUpdaterAvailable = true;
+    } catch (\Throwable $e) {
+        $wpDornaUpdaterAvailable = false;
+    }
+}
+
+if (!$wpDornaUpdaterAvailable) {
+    add_action('admin_notices', function () {
+        if (!current_user_can('update_plugins')) {
+            return;
+        }
+        echo '<div class="notice notice-warning"><p>' . esc_html__('بررسی خودکار بروزرسانی افزونه درنا در دسترس نیست. نسخه کامل افزونه را دوباره نصب کنید.', 'wp-dorna') . '</p></div>';
+    });
+}

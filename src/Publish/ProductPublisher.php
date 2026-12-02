@@ -100,6 +100,11 @@ class ProductPublisher
             $product = $this->findProductBySku((string) $item['sku']);
         }
 
+        if ($product && (get_post_meta($product->get_id(), ProductWriter::META_DISCONNECTED, true) === '1'
+            || in_array((int) $subjectId, array_map('intval', (array) get_post_meta($product->get_id(), ProductWriter::META_EXCLUDED_PRODUCTS, true)), true))) {
+            return new WP_Error('disconnected', 'این کد متعلق به کالایی است که اتصالش قطع شده؛ ابتدا اتصال را در سایت برقرار کنید.');
+        }
+
         if ($product && !$product->is_type('simple')) {
             return new WP_Error('exists', 'این کالا در سایت به شکل دیگری ساخته شده؛ اول آن را بررسی کنید.');
         }
@@ -166,6 +171,14 @@ class ProductPublisher
      */
     private function publishVariable(array $payload, $name, array $items, $groupId, $requestedStatus)
     {
+        foreach ($items as $item) {
+            $sku = trim((string) ($item['sku'] ?? ''));
+            $existingId = $sku !== '' ? wc_get_product_id_by_sku($sku) : 0;
+            if ($existingId && (get_post_meta($existingId, ProductWriter::META_DISCONNECTED, true) === '1'
+                || in_array((int) ($item['product_id'] ?? 0), array_map('intval', (array) get_post_meta($existingId, ProductWriter::META_EXCLUDED_PRODUCTS, true)), true))) {
+                return new WP_Error('disconnected', 'کد یکی از مدل ها متعلق به کالایی است که اتصالش قطع شده؛ ابتدا اتصال را در سایت برقرار کنید.');
+            }
+        }
         $varieties        = isset($payload['varieties']) && is_array($payload['varieties']) ? $payload['varieties'] : array();
         $variationManaged = !empty($payload['images']['variation_managed']);
         $parent           = $this->findProductByGroup($groupId);

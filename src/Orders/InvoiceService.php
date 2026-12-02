@@ -9,6 +9,7 @@ use WPDorna\Api\Client;
 use WPDorna\Support\Lock;
 use WPDorna\Support\Logger;
 use WPDorna\Support\Money;
+use WPDorna\Sync\ProductWriter;
 
 /**
  * Sends a WooCommerce order to Dorna as an invoice (once; Dorna also refuses a
@@ -90,8 +91,15 @@ class InvoiceService
             $product = $item->get_product();
 
             if (!$product || $item->get_quantity() <= 0) {
-                $this->logger->warning('کالای این ردیف سفارش دیگر وجود ندارد و در فاکتور نیامد.', array('order' => $order_id, 'item' => $item->get_name()));
-                continue;
+                return $this->fail($order, sprintf(__('کالای «%s» در سایت پیدا نشد؛ سفارش خودکار به درنا فرستاده نمیشود.', 'wp-dorna'), $item->get_name()));
+            }
+
+            $detached = $this->disconnectedForInvoice($product);
+            if (is_wp_error($detached)) {
+                return $this->fail($order, sprintf(__('وضعیت اتصال کالای «%s» بررسی نشد؛ ارسال سفارش دوباره امتحان میشه.', 'wp-dorna'), $item->get_name()));
+            }
+            if ($detached) {
+                return $this->fail($order, sprintf(__('اتصال کالای «%s» به درنا قطع شده؛ این سفارش خودکار به درنا فرستاده نمیشود.', 'wp-dorna'), $item->get_name()));
             }
 
             // Dorna rejects the WHOLE invoice when one item has no SKU.
@@ -129,6 +137,30 @@ class InvoiceService
         InvoiceState::mark_sent($order, $response['invoice_id'] ?? '');
 
         return true;
+    }
+
+    /** @return bool|WP_Error */
+    private function disconnectedForInvoice($product)
+    {
+        if (get_post_meta($product->get_id(), ProductWriter::META_DISCONNECTED, true) === '1') {
+            return true;
+        }
+        $excluded = array_filter(array_map('intval', (array) get_post_meta($product->get_id(), ProductWriter::META_EXCLUDED_PRODUCTS, true)));
+        if (!$excluded) {
+            return false;
+        }
+        $sku = trim((string) $product->get_sku());
+        if ($sku === '') {
+            return new WP_Error('missing_sku', 'کد کالا پیدا نشد.');
+        }
+        $match = $this->client->get_data(Client::PRODUCT_BY_SKU_ENDPOINT . '/' . rawurlencode($sku));
+        if (is_wp_error($match)) {
+            return $match;
+        }
+        if (!is_array($match) || (int) ($match['id'] ?? 0) <= 0) {
+            return new WP_Error('invalid_product', 'وضعیت کالا خوانده نشد.');
+        }
+        return in_array((int) $match['id'], $excluded, true);
     }
 
     private function payload(WC_Order $order, array $items, $currency)
