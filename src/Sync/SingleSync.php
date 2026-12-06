@@ -117,6 +117,9 @@ class SingleSync
             }
         }
         foreach ($targets as $target) {
+            if (get_post_meta($target->get_id(), ProductWriter::META_DISCONNECTED, true) === '1') {
+                return new WP_Error('disconnected', __('اتصال این کالا قطع شده؛ برای همگام سازی دوباره، اول اتصالش را برقرار کنید.', 'wp-dorna'));
+            }
             $sku = trim((string) $target->get_sku('edit'));
             $data = $this->client->get_data(Client::PRODUCT_BY_SKU_ENDPOINT . '/' . rawurlencode($sku));
             if (is_wp_error($data)) {
@@ -127,6 +130,9 @@ class SingleSync
                 return $data;
             }
             $newId = (int) ($data['id'] ?? 0);
+            if (in_array($newId, array_map('intval', (array) get_post_meta($target->get_id(), ProductWriter::META_EXCLUDED_PRODUCTS, true)), true)) {
+                return new WP_Error('disconnected', __('اتصال این کالا قطع شده؛ برای همگام سازی دوباره، اول اتصالش را برقرار کنید.', 'wp-dorna'));
+            }
             if ($newId <= 0 || empty($data['sku'])) {
                 return new WP_Error('missing_product_id', __('اطلاعات کالا از درنا کامل دریافت نشد؛ دوباره تلاش کنید.', 'wp-dorna'));
             }

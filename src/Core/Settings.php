@@ -164,7 +164,7 @@ class Settings
     /** What the site tells Dorna it can do. */
     public function capabilities()
     {
-        return array('ping', 'product.publish', 'product.publish_status', 'product.details', 'product.preview', 'media.upload', 'product.status', 'product.sync', 'order.apply', 'order.status');
+        return array('ping', 'product.publish', 'product.publish_status', 'product.lifecycle', 'product.lifecycle.variation', 'product.details', 'product.preview', 'media.upload', 'product.status', 'product.sync', 'order.apply', 'order.status');
     }
 
     public function clear_api_key()

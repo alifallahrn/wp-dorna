@@ -26,7 +26,7 @@ fi
 # dependency are there, development files are not.
 listing="$(python3 -m zipfile -l "dist/$zip_name")"
 
-for required in "$slug/wp-dorna.php" "$slug/vendor/autoload.php" "$slug/src/Core/Plugin.php" "$slug/assets/css/admin.css" "$slug/uninstall.php"; do
+for required in "$slug/wp-dorna.php" "$slug/vendor/yahnis-elsts/plugin-update-checker/plugin-update-checker.php" "$slug/src/Core/Plugin.php" "$slug/assets/css/admin.css" "$slug/uninstall.php"; do
   grep -q "$required" <<<"$listing" || { echo "Missing from the zip: $required" >&2; exit 1; }
 done
 

@@ -122,6 +122,13 @@ class VariationConnect
             $this->writer->fill($variation, $data, get_woocommerce_currency(), !$held);
             $variation->save();
             update_post_meta($targetId, ProductWriter::META_PRODUCT, (int) $dornaId);
+            delete_post_meta($targetId, ProductWriter::META_DISCONNECTED);
+            $excluded = array_values(array_filter(array_map('intval', (array) get_post_meta($targetId, ProductWriter::META_EXCLUDED_PRODUCTS, true)), function ($id) use ($dornaId) { return $id !== (int) $dornaId; }));
+            if ($excluded) {
+                update_post_meta($targetId, ProductWriter::META_EXCLUDED_PRODUCTS, $excluded);
+            } else {
+                delete_post_meta($targetId, ProductWriter::META_EXCLUDED_PRODUCTS);
+            }
             update_post_meta($targetId, '_dorna_product_name', (string) ($data['name'] ?? ''));
             if ($isVariation && $group > 0 && !$knownGroup) {
                 update_post_meta($parentId, '_dorna_group_id', $group);

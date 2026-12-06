@@ -14,6 +14,7 @@ use WPDorna\Support\Lock;
 use WPDorna\Support\Logger;
 use WPDorna\Support\Signature;
 use WPDorna\Support\Site;
+use WPDorna\Sync\ProductLifecycle;
 
 /**
  * POST /wp-json/wp-dorna/v1/command — the only entrance for Dorna into this site.
@@ -32,6 +33,7 @@ class CommandController
     const TYPES = array(
         'ping',
         'product.publish',
+        'product.lifecycle',
         'media.upload',
         'product.details',
         'product.status',
@@ -121,7 +123,7 @@ class CommandController
             return $this->error('unknown_type', 'این نوع فرمان پشتیبانی نمی‌شود.', 400);
         }
 
-        $requiredFeature = in_array($type, array('product.publish', 'media.upload', 'product.details', 'product.status'), true)
+        $requiredFeature = in_array($type, array('product.publish', 'product.lifecycle', 'media.upload', 'product.details', 'product.status'), true)
             ? 'site_product_publishing'
             : ($type === 'order.apply' ? 'site_orders' : null);
         if ($requiredFeature !== null && !$this->settings->feature_enabled($requiredFeature)) {
@@ -129,26 +131,26 @@ class CommandController
         }
 
         // Only authenticated publishing/media commands may need extra execution time.
-        if (in_array($type, array('product.publish', 'media.upload'), true) && function_exists('set_time_limit')) {
+        if (in_array($type, array('product.publish', 'product.lifecycle', 'media.upload'), true) && function_exists('set_time_limit')) {
             @set_time_limit(180);
         }
 
-        $cacheKey = 'wp_dorna_cmd_' . md5($id);
+        $payload = isset($data['payload']) && is_array($data['payload']) ? $data['payload'] : array();
+        $cacheKey = $this->cacheKey($id, $type, $secret, $payload);
         $cached   = get_transient($cacheKey);
 
         if (is_array($cached)) {
             return new WP_REST_Response($cached, 200);
         }
 
-        $lockName = 'cmd_' . md5($id);
+        $lockName = 'cmd_' . (in_array($type, array('ping', 'product.lifecycle'), true) ? md5($cacheKey) : md5($id));
 
         if (!$this->lock->acquire($lockName, 120)) {
             return $this->error('busy', 'این فرمان همین حالا در حال انجام است.', 409);
         }
 
         try {
-            $payload = isset($data['payload']) && is_array($data['payload']) ? $data['payload'] : array();
-            $result  = $this->dispatch($type, $payload);
+            $result  = $this->dispatch($type, $payload, $id, $secret);
 
             if (is_wp_error($result)) {
                 $response = array(
@@ -187,13 +189,15 @@ class CommandController
      * @param array<string, mixed> $payload
      * @return array<string, mixed>|WP_Error
      */
-    private function dispatch($type, array $payload)
+    private function dispatch($type, array $payload, $commandId, $secret)
     {
         switch ($type) {
             case 'ping':
-                return array('site' => Site::origin(), 'version' => WP_DORNA_VERSION, 'time' => gmdate('c'));
+                return array('site' => Site::origin(), 'version' => WP_DORNA_VERSION, 'time' => gmdate('c'), 'capabilities' => $this->settings->capabilities());
             case 'product.publish':
                 return $this->publisher->publish($payload);
+            case 'product.lifecycle':
+                return (new ProductLifecycle($this->lock))->execute($payload, $commandId, $secret);
             case 'media.upload':
                 return $this->media->upload($payload);
             case 'product.details':
@@ -222,6 +226,15 @@ class CommandController
         set_transient($key, $count + 1, MINUTE_IN_SECONDS);
 
         return true;
+    }
+
+    private function cacheKey($id, $type, $secret, array $payload)
+    {
+        if (in_array($type, array('ping', 'product.lifecycle'), true)) {
+            return 'wp_dorna_cmd_v2_' . md5($id . ':' . $type . ':' . hash('sha256', $secret) . ':' . hash('sha256', wp_json_encode($payload)));
+        }
+
+        return 'wp_dorna_cmd_' . md5($id);
     }
 
     /**

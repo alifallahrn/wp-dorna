@@ -37,6 +37,9 @@ function wp_dorna_uninstall_site()
     delete_transient('wp_dorna_order_counts');
     delete_transient('wp_dorna_order_stats');
 
+    global $wpdb;
+    $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like('wp_dorna_lifecycle_') . '%'));
+
     $uploads = wp_upload_dir(null, false);
     $dir     = trailingslashit($uploads['basedir']) . 'wp-dorna-logs/';
 
