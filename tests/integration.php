@@ -134,6 +134,24 @@ try {
     check('site publish: creates a draft and returns a real preview URL', $siteProduct && $siteDraft['status'] === 'draft'
         && strpos((string) $siteDraft['preview_url'], 'preview=true') !== false);
 
+    $sitePayload['tags'] = array('ZZ Tag One', 'ZZ Tag Two');
+    $tagged = $services->publisher->publish($sitePayload);
+    $tagNames = wp_get_post_terms($siteDraft['product_id'], 'product_tag', array('fields' => 'names'));
+    check('site publish: creates multiple product tags', !is_wp_error($tagged) && count($tagNames) === 2 && in_array('ZZ Tag One', $tagNames, true));
+    $details = $services->publisher->details(array('woo_product_id' => $siteDraft['product_id']));
+    check('site details: returns product tags', !is_wp_error($details) && count($details['tags']) === 2);
+    unset($sitePayload['tags']);
+    $services->publisher->publish($sitePayload);
+    check('site publish: omitted tags stay unchanged', count(wp_get_post_terms($siteDraft['product_id'], 'product_tag')) === 2);
+    $sitePayload['tags'] = array();
+    $services->publisher->publish($sitePayload);
+    check('site publish: explicit empty tags remove product tags', count(wp_get_post_terms($siteDraft['product_id'], 'product_tag')) === 0);
+    unset($sitePayload['tags']);
+    foreach (array('ZZ Tag One', 'ZZ Tag Two') as $tagName) {
+        $term = term_exists($tagName, 'product_tag');
+        if (is_array($term)) { wp_delete_term((int) $term['term_id'], 'product_tag'); }
+    }
+
     $sitePayload['options']['status'] = 'publish';
     $sitePublished = $services->publisher->publish($sitePayload);
     check('site publish: explicitly publishes the draft and omits its preview link', !is_wp_error($sitePublished)

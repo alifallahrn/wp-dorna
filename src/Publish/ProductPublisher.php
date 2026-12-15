@@ -71,6 +71,11 @@ class ProductPublisher
             return new WP_Error('items', 'این کالا هیچ مدلی ندارد.');
         }
 
+        $tags = $this->validateTags($payload);
+        if (is_wp_error($tags)) {
+            return $tags;
+        }
+
         self::$quiet = true;
 
         try {
@@ -145,6 +150,10 @@ class ProductPublisher
             return new WP_Error('save', $e->getMessage());
         }
 
+        $tagsResult = $this->applyTags($product, $payload);
+        if (is_wp_error($tagsResult)) {
+            return $tagsResult;
+        }
         $this->applyCategory($product, $payload);
         update_post_meta($product->get_id(), self::META_PRODUCT, $subjectId);
         $this->clearTransients($product->get_id());
@@ -247,6 +256,10 @@ class ProductPublisher
             return new WP_Error('save', $e->getMessage());
         }
 
+        $tagsResult = $this->applyTags($parent, $payload);
+        if (is_wp_error($tagsResult)) {
+            return $tagsResult;
+        }
         $this->applyCategory($parent, $payload);
 
         update_post_meta($parentId, self::META_GROUP, $groupId);
@@ -371,7 +384,9 @@ class ProductPublisher
             return new WP_Error('not_found', 'این محصول در سایت پیدا نشد.');
         }
 
-        return array(
+        $tags = wp_get_post_terms($wooId, 'product_tag', array('fields' => 'names'));
+
+        return array_merge(is_wp_error($tags) ? array() : array('tags' => array_values($tags)), array(
             'woo_product_id'  => (int) $wooId,
             'name'            => $product->get_name(),
             'description'     => $product->get_description(),
@@ -386,7 +401,7 @@ class ProductPublisher
             'regular_price'   => $product->get_regular_price(),
             'sale_price'      => $product->get_sale_price(),
             'price'           => $product->get_price(),
-        );
+        ));
     }
 
     /**
@@ -420,6 +435,40 @@ class ProductPublisher
     /**
      * @param array<string, mixed> $payload
      */
+    private function validateTags(array $payload)
+    {
+        if (!array_key_exists('tags', $payload)) {
+            return null;
+        }
+        if (!is_array($payload['tags']) || count($payload['tags']) > 30) {
+            return new WP_Error('tags', 'برچسب های کالا معتبر نیستند.');
+        }
+        $tags = array();
+        foreach ($payload['tags'] as $tag) {
+            if (!is_string($tag)) {
+                return new WP_Error('tags', 'برچسب های کالا معتبر نیستند.');
+            }
+            $tag = trim(sanitize_text_field($tag));
+            if ($tag === '' || strlen($tag) > 400) {
+                return new WP_Error('tags', 'برچسب های کالا معتبر نیستند.');
+            }
+            if (!in_array($tag, $tags, true)) {
+                $tags[] = $tag;
+            }
+        }
+        return $tags;
+    }
+
+    private function applyTags(WC_Product $product, array $payload)
+    {
+        $tags = $this->validateTags($payload);
+        if ($tags === null || is_wp_error($tags)) {
+            return $tags;
+        }
+        $result = wp_set_object_terms($product->get_id(), $tags, 'product_tag', false);
+        return is_wp_error($result) ? $result : true;
+    }
+
     private function applyContent(WC_Product $product, array $payload)
     {
         $content = isset($payload['content']) && is_array($payload['content']) ? $payload['content'] : array();
