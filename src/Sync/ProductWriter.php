@@ -313,7 +313,14 @@ class ProductWriter
             $product->set_date_on_sale_to('');
         }
 
-        if ($with_stock && isset($data['stock']) && is_numeric($data['stock'])) {
+        $manual = $product->get_meta('_dorna_manual_stock', true) === '1' || !empty($data['site_manual_stock']);
+        $actual = isset($data['site_actual_stock']) ? $data['site_actual_stock'] : ($data['stock'] ?? null);
+        if ($manual && is_numeric($actual) && $product->get_stock_quantity() !== null) {
+            $product->set_manage_stock(true);
+            $product->set_stock_quantity(min(max(0, wc_stock_amount($actual)), max(0, wc_stock_amount($product->get_stock_quantity()))));
+            return;
+        }
+        if ($with_stock && !$manual && isset($data['stock']) && is_numeric($data['stock'])) {
             $product->set_manage_stock(true);
             $product->set_stock_quantity(wc_stock_amount($data['stock']));
         }

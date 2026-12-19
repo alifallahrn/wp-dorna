@@ -375,6 +375,33 @@ class ProductPublisher
      * @param array<string, mixed> $payload
      * @return array<string, mixed>|WP_Error
      */
+    public function stock(array $payload)
+    {
+        $parent = (int) ($payload['woo_product_id'] ?? 0);
+        $variation = (int) ($payload['woo_variation_id'] ?? 0);
+        $id = $variation > 0 ? $variation : $parent;
+        $product = $id > 0 ? wc_get_product($id) : false;
+        if (!$product || ($variation > 0 && (int) $product->get_parent_id() !== $parent)
+            || (int) $product->get_meta(ProductWriter::META_PRODUCT, true) !== (int) ($payload['dorna_product_id'] ?? 0)) {
+            return new WP_Error('stock_product', 'اتصال این کالا در سایت پیدا نشد.');
+        }
+        $mode = (string) ($payload['mode'] ?? '');
+        $stock = $payload['stock'] ?? null;
+        $actual = $payload['actual_stock'] ?? null;
+        if (!in_array($mode, array('manual', 'automatic'), true) || !is_int($stock) || !is_int($actual) || $stock < 0 || $stock > $actual) {
+            return new WP_Error('stock_invalid', 'موجودی وارد شده معتبر نیست.');
+        }
+        $pending = $this->writer->pending_invoice_product_ids();
+        if (isset($pending[$id])) {
+            return new WP_Error('stock_pending', 'سفارش ثبت نشده در درنا وجود دارد؛ بعد از انتقال سفارش دوباره تلاش کنید.');
+        }
+        $product->update_meta_data('_dorna_manual_stock', $mode === 'manual' ? '1' : '0');
+        $product->set_manage_stock(true);
+        $product->set_stock_quantity($stock);
+        $product->save();
+        return array('stock' => $stock, 'mode' => $mode);
+    }
+
     public function details(array $payload)
     {
         $wooId = (int) ($payload['woo_product_id'] ?? 0);
@@ -384,9 +411,21 @@ class ProductPublisher
             return new WP_Error('not_found', 'این محصول در سایت پیدا نشد.');
         }
 
+        $stocks = array();
+        $targets = $product->is_type('variable') ? $product->get_children() : array($wooId);
+        foreach ($targets as $targetId) {
+            $target = wc_get_product($targetId);
+            if ($target) {
+                $dornaId = (int) $target->get_meta(ProductWriter::META_PRODUCT, true);
+                if ($dornaId > 0) {
+                    $stocks[$dornaId] = array('stock' => $target->get_stock_quantity(), 'manual' => $target->get_meta('_dorna_manual_stock', true) === '1');
+                }
+            }
+        }
         $tags = wp_get_post_terms($wooId, 'product_tag', array('fields' => 'names'));
 
         return array_merge(is_wp_error($tags) ? array() : array('tags' => array_values($tags)), array(
+            'stocks'          => $stocks,
             'woo_product_id'  => (int) $wooId,
             'name'            => $product->get_name(),
             'description'     => $product->get_description(),
