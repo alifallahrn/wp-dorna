@@ -36,6 +36,7 @@ class CommandController
         'product.lifecycle',
         'media.upload',
         'product.details',
+        'product.stock',
         'product.status',
         'order.apply',
         'order.status',
@@ -123,7 +124,7 @@ class CommandController
             return $this->error('unknown_type', 'این نوع فرمان پشتیبانی نمی‌شود.', 400);
         }
 
-        $requiredFeature = in_array($type, array('product.publish', 'product.lifecycle', 'media.upload', 'product.details', 'product.status'), true)
+        $requiredFeature = in_array($type, array('product.publish', 'product.lifecycle', 'media.upload', 'product.details', 'product.stock', 'product.status'), true)
             ? 'site_product_publishing'
             : ($type === 'order.apply' ? 'site_orders' : null);
         if ($requiredFeature !== null && !$this->settings->feature_enabled($requiredFeature)) {
@@ -200,6 +201,8 @@ class CommandController
                 return (new ProductLifecycle($this->lock))->execute($payload, $commandId, $secret);
             case 'media.upload':
                 return $this->media->upload($payload);
+            case 'product.stock':
+                return $this->publisher->stock($payload);
             case 'product.details':
                 return $this->publisher->details($payload);
             case 'product.status':
