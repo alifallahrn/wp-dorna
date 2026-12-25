@@ -367,6 +367,18 @@ try {
     $relinks = array_values(array_filter($requests, function ($r) { return strpos($r['url'], 'site/product-relink') !== false; }));
     check('variable sync: confirmation sends all models in one operation', $confirmed === true && count($relinks) === 1 && count($relinks[0]['body']['items']) === 2 && (int) get_post_meta($variableSync->get_id(), '_dorna_group_id', true) === 8002);
 
+    // Instant sync must explain which model was rejected without changing prices.
+    $beforePrice = wc_get_product($variationIds[0])->get_regular_price();
+    $fake = function ($method, $url, $body) {
+        if (strpos($url, 'site/product-links/') !== false) { return array(200, array('links' => array())); }
+        if (strpos($url, 'site/product-sync') !== false) { return array(200, array('matched' => 1, 'conflicts' => 1, 'ignored' => 0, 'rejected' => array(array('index' => 0, 'reason' => 'product_link', 'existing_woo_product_id' => 777, 'existing_woo_variation_id' => 778)))); }
+        $isA = strpos($url, 'ZZ-RELINK-A') !== false;
+        return array(200, array('id' => $isA ? 8201 : 8202, 'sku' => $isA ? 'ZZ-RELINK-A' : 'ZZ-RELINK-B', 'name' => 'Variation', 'variant_group_id' => 8002, 'stock' => 2, 'sale_price' => 123456));
+    };
+    $result = $services->single->sync($variableSync->get_id());
+    check('instant sync: shows rejected SKU and previous site IDs without writing', is_wp_error($result) && strpos($result->get_error_message(), 'ZZ-RELINK-A') !== false && strpos($result->get_error_message(), '777') !== false && wc_get_product($variationIds[0])->get_regular_price() === $beforePrice);
+    delete_option(\WPDorna\Sync\ProductLinkReporter::ISSUES_OPTION);
+
     // A partially rejected report must keep only the rejected item for retry.
     delete_option(\WPDorna\Sync\ProductLinkReporter::OPTION);
     $fake = function ($method, $url, $body) {

@@ -207,8 +207,48 @@ class SingleSync
             foreach ($links as &$link) { unset($link['old_product_id']); }
             unset($link);
             $approved = $this->product_links->confirm_matches($links);
-            if (is_wp_error($approved) || count($approved) !== count($links)) {
-                return new WP_Error('product_link_report_failed', __('اتصال کالا در درنا تأیید نشد؛ اتصال قبلی را بررسی و دوباره تلاش کنید.', 'wp-dorna'));
+            if (is_wp_error($approved)) {
+                $data = $approved->get_error_data();
+                $status = is_array($data) ? (int) ($data['status'] ?? -1) : -1;
+                if ($status === 0) {
+                    $message = __('ارتباط با درنا برقرار نشد؛ اتصال سرور سایت را بررسی و دوباره تلاش کنید.', 'wp-dorna');
+                } elseif ($status === 401 || $status === 403) {
+                    $message = __('درنا اتصال سایت را نپذیرفت؛ تنظیمات اتصال را بررسی کنید.', 'wp-dorna');
+                } elseif ($status === 422) {
+                    $labels = array('dorna_product_id' => 'شناسه کالای درنا', 'sku' => 'کد کالا', 'woo_product_id' => 'شناسه محصول سایت', 'woo_variation_id' => 'شناسه مدل سایت', 'dorna_group_id' => 'شناسه گروه درنا', 'status' => 'وضعیت محصول سایت', 'edit_url' => 'نشانی ویرایش محصول', 'view_url' => 'نشانی محصول', 'images_count' => 'تعداد تصاویر');
+                    $invalid = array();
+                    $errors = $data['body']['errors'] ?? array();
+                    foreach (is_array($errors) ? $errors : array() as $field => $unused) {
+                        if (preg_match('/^items\.(\d+)\.([a-z_]+)$/', (string) $field, $match) && isset($links[(int) $match[1]], $labels[$match[2]])) {
+                            $invalid[] = (string) $links[(int) $match[1]]['sku'] . ': ' . $labels[$match[2]];
+                        } elseif ($field === 'items') {
+                            $invalid[] = __('فهرست کالاها', 'wp-dorna');
+                        }
+                    }
+                    $message = $invalid
+                        ? __('درنا این اطلاعات را نامعتبر دانست:', 'wp-dorna') . "\n" . implode("\n", array_slice($invalid, 0, 10))
+                        : __('درنا درخواست اتصال را نامعتبر دانست (کد ۴۲۲)، اما فیلد خطادار را مشخص نکرد.', 'wp-dorna');
+                } elseif ($status === 429) {
+                    $message = __('درنا به‌دلیل تعداد درخواست‌ها موقتاً اتصال را تأیید نکرد (کد ۴۲۹)؛ کمی بعد دوباره تلاش کنید.', 'wp-dorna');
+                } elseif ($status >= 500) {
+                    $message = sprintf(__('سرور درنا هنگام بررسی اتصال خطا داد (کد %d)؛ برای علت دقیق، گزارش سرور را بررسی کنید.', 'wp-dorna'), $status);
+                } elseif (in_array($approved->get_error_code(), array('links_busy', 'links_unconfirmed'), true)) {
+                    $message = $approved->get_error_message();
+                } else {
+                    $message = __('پاسخ درنا برای تأیید اتصال نامعتبر بود؛ دوباره تلاش کنید.', 'wp-dorna');
+                }
+                return new WP_Error('product_link_report_failed', $message);
+            }
+            if (count($approved) !== count($links)) {
+                $issues = $this->product_links->issues();
+                $messages = array();
+                foreach ($links as $link) {
+                    $key = implode(':', array((int) $link['dorna_product_id'], (int) $link['woo_product_id'], (int) ($link['woo_variation_id'] ?? 0)));
+                    if (!isset($approved[$key]) && isset($issues[$key])) {
+                        $messages[] = (string) $link['sku'] . ' — ' . ProductLinkReporter::describe_issue($issues[$key]);
+                    }
+                }
+                return new WP_Error('product_link_report_failed', __('بروزرسانی انجام نشد. اتصال این کالاها تأیید نشد:', 'wp-dorna') . "\n" . implode("\n", array_slice($messages, 0, 10)));
             }
         }
 

@@ -24,9 +24,9 @@ namespace {
     if (!is_wp_error($reporter->report(array(array('dorna_product_id' => 2, 'woo_product_id' => 22, 'sku' => 'BAD')), true)) || $reporter->pending_count() !== 1) { fwrite(STDERR, "FAIL old server preserves queue\n"); exit(1); }
     $a = array('dorna_product_id' => 3, 'woo_product_id' => 33, 'sku' => 'A');
     $b = array('dorna_product_id' => 4, 'woo_product_id' => 44, 'sku' => 'B');
-    $client->response = array('matched' => 1, 'conflicts' => 1, 'ignored' => 0, 'rejected' => array(array('index' => 1, 'reason' => 'existing_link')));
+    $client->response = array('matched' => 1, 'conflicts' => 1, 'ignored' => 0, 'rejected' => array(array('index' => 1, 'reason' => 'product_link', 'existing_woo_product_id' => 555, 'existing_woo_variation_id' => 556)));
     $approved = $reporter->confirm_matches(array($a, $b));
-    if (!is_array($approved) || empty($approved['3:33:0']) || isset($approved['4:44:0']) || count($reporter->issues()) !== 1) { fwrite(STDERR, "FAIL confirm mixed matches\n"); exit(1); }
+    if (!is_array($approved) || empty($approved['3:33:0']) || isset($approved['4:44:0']) || count($reporter->issues()) !== 1 || $reporter->issues()['4:44:0']['existing_woo_product_id'] !== 555 || strpos($reporter::describe_issue($reporter->issues()['4:44:0']), '556') === false) { fwrite(STDERR, "FAIL confirm mixed matches\n"); exit(1); }
     $client->response = new WP_Error('network', 'Unavailable');
     if (!is_wp_error($reporter->confirm_matches(array($a)))) { fwrite(STDERR, "FAIL network is not approved\n"); exit(1); }
     $client->response = array('matched' => 2, 'conflicts' => 1, 'ignored' => 0, 'rejected' => array(array('index' => 1, 'reason' => 'existing_link')));

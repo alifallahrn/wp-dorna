@@ -216,7 +216,7 @@ class ProductWriter
                     if ($knownProduct > 0 && $dornaId > 0 && $knownProduct !== $dornaId) {
                         $stats['ambiguous']++;
                         $this->logger->warning('محصول سایت به کالای دیگری در درنا وصل است.', array('sku' => $data['sku'], 'product' => $woo_id));
-                        $stats['issues'][] = array('dorna_product_id' => $dornaId, 'sku' => (string) $data['sku'], 'woo_product_id' => $product->is_type('variation') ? (int) $product->get_parent_id() : (int) $woo_id, 'woo_variation_id' => $product->is_type('variation') ? (int) $woo_id : 0, 'reason' => 'existing_link');
+                        $stats['issues'][] = array('dorna_product_id' => $dornaId, 'sku' => (string) $data['sku'], 'woo_product_id' => $product->is_type('variation') ? (int) $product->get_parent_id() : (int) $woo_id, 'woo_variation_id' => $product->is_type('variation') ? (int) $woo_id : 0, 'reason' => 'local_product_link', 'existing_dorna_product_id' => $knownProduct);
                         continue;
                     }
 
@@ -225,7 +225,7 @@ class ProductWriter
                     $knownGroup = $parentId > 0 ? (int) get_post_meta($parentId, '_dorna_group_id', true) : 0;
                     if ($groupId > 0 && $knownGroup > 0 && $knownGroup !== $groupId) {
                         $stats['ambiguous']++;
-                        $stats['issues'][] = array('dorna_product_id' => $dornaId, 'sku' => (string) $data['sku'], 'woo_product_id' => $parentId, 'woo_variation_id' => (int) $woo_id, 'reason' => 'group');
+                        $stats['issues'][] = array('dorna_product_id' => $dornaId, 'sku' => (string) $data['sku'], 'woo_product_id' => $parentId, 'woo_variation_id' => (int) $woo_id, 'reason' => 'local_group_link', 'expected_dorna_group_id' => $knownGroup);
                         $this->logger->warning('مدل کالا به گروه دیگری در سایت وصل است.', array('sku' => $data['sku'], 'product' => $woo_id));
                         continue;
                     }

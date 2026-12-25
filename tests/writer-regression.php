@@ -19,7 +19,7 @@ namespace {
     }
     $writer = new WriterFixture(new \WPDorna\Support\Logger());
     $result = $writer->apply_batch(array('sku-1' => array('id' => 123, 'sku' => 'SKU-1', 'stock' => 4)));
-    if ($result['updated'] !== 0 || count($result['links']) !== 0 || count($result['issues']) !== 1 || $result['issues'][0]['reason'] !== 'existing_link') {
+    if ($result['updated'] !== 0 || count($result['links']) !== 0 || count($result['issues']) !== 1 || $result['issues'][0]['reason'] !== 'local_product_link' || $result['issues'][0]['existing_dorna_product_id'] !== 99) {
         fwrite(STDERR, "FAIL conflicting product must not be changed\n"); exit(1);
     }
     echo "PASS existing conflicting product is not updated and is reported\n";

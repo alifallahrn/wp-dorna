@@ -84,11 +84,15 @@ class ProductLinkReporter
                     $names = array();
                     foreach ($items as $index => $item) {
                         if (isset($bad[$index])) {
-                            $reason = 'existing_link';
+                            $rejection = array();
                             foreach ($rejected as $entry) {
-                                if ($entry['index'] === $index) { $reason = (string) ($entry['reason'] ?? 'existing_link'); break; }
+                                if ($entry['index'] === $index) { $rejection = $entry; break; }
                             }
-                            $issues[$keys[$index]] = array('sku' => (string) ($item['sku'] ?? ''), 'woo_product_id' => (int) $item['woo_product_id'], 'woo_variation_id' => (int) ($item['woo_variation_id'] ?? 0), 'reason' => $reason);
+                            $issues[$keys[$index]] = array('sku' => (string) ($item['sku'] ?? ''), 'woo_product_id' => (int) $item['woo_product_id'], 'woo_variation_id' => (int) ($item['woo_variation_id'] ?? 0), 'reason' => (string) ($rejection['reason'] ?? 'existing_link'));
+                            foreach (array('existing_woo_product_id', 'existing_woo_variation_id', 'existing_dorna_product_id', 'expected_dorna_group_id') as $field) {
+                                if (!empty($rejection[$field]) && is_numeric($rejection[$field])) { $issues[$keys[$index]][$field] = (int) $rejection[$field]; }
+                            }
+                            if (isset($rejection['expected_sku']) && is_string($rejection['expected_sku'])) { $issues[$keys[$index]]['expected_sku'] = $rejection['expected_sku']; }
                             $names[] = (string) ($item['sku'] ?? '') . ' (شناسه سایت: ' . (int) (!empty($item['woo_variation_id']) ? $item['woo_variation_id'] : $item['woo_product_id']) . ')';
                         } else {
                             unset($issues[$keys[$index]]);
@@ -140,7 +144,7 @@ class ProductLinkReporter
                     || (int) $matched < 0 || (int) $conflicts < 0 || (int) $ignored < 0
                     || (int) $matched + count($rejected) !== count($batch)
                     || count($rejected) !== (int) $conflicts + (int) $ignored) {
-                    return new WP_Error('links_unconfirmed', __('درنا نتیجه اتصال همه کالاها را تأیید نکرد؛ دوباره تلاش کنید.', 'wp-dorna'));
+                    return new WP_Error('links_unconfirmed', __('پاسخ درنا تعداد یا جزئیات اتصال‌های ردشده را کامل مشخص نکرد؛ نسخه درنا را بررسی کنید.', 'wp-dorna'));
                 }
                 $bad = array();
                 foreach ($rejected as $entry) {
@@ -148,13 +152,17 @@ class ProductLinkReporter
                         || !isset($batch[$entry['index']]) || isset($bad[$entry['index']])) {
                         return new WP_Error('links_unconfirmed', __('پاسخ اتصال کالاها نامعتبر بود؛ دوباره تلاش کنید.', 'wp-dorna'));
                     }
-                    $bad[$entry['index']] = (string) ($entry['reason'] ?? 'existing_link');
+                    $bad[$entry['index']] = $entry;
                 }
                 foreach ($batch as $index => $link) {
                     $key = implode(':', array((int) $link['dorna_product_id'], (int) $link['woo_product_id'], (int) ($link['woo_variation_id'] ?? 0)));
                     unset($pending[$key]);
                     if (isset($bad[$index])) {
-                        $issues[$key] = array('sku' => (string) ($link['sku'] ?? ''), 'woo_product_id' => (int) $link['woo_product_id'], 'woo_variation_id' => (int) ($link['woo_variation_id'] ?? 0), 'reason' => $bad[$index]);
+                        $issues[$key] = array('sku' => (string) ($link['sku'] ?? ''), 'woo_product_id' => (int) $link['woo_product_id'], 'woo_variation_id' => (int) ($link['woo_variation_id'] ?? 0), 'reason' => (string) ($bad[$index]['reason'] ?? 'existing_link'));
+                        foreach (array('existing_woo_product_id', 'existing_woo_variation_id', 'existing_dorna_product_id', 'expected_dorna_group_id') as $field) {
+                            if (!empty($bad[$index][$field]) && is_numeric($bad[$index][$field])) { $issues[$key][$field] = (int) $bad[$index][$field]; }
+                        }
+                        if (isset($bad[$index]['expected_sku']) && is_string($bad[$index]['expected_sku'])) { $issues[$key]['expected_sku'] = $bad[$index]['expected_sku']; }
                     } else {
                         $approved[$key] = true;
                         unset($issues[$key]);
@@ -166,6 +174,48 @@ class ProductLinkReporter
             return $approved;
         } finally {
             $this->lock->release(self::LOCK);
+        }
+    }
+
+    /** A concise, safe explanation for a rejected match. */
+    public static function describe_issue(array $issue)
+    {
+        $reason = (string) ($issue['reason'] ?? 'existing_link');
+        $site = (int) ($issue['existing_woo_product_id'] ?? 0);
+        $variation = (int) ($issue['existing_woo_variation_id'] ?? 0);
+        $dorna = (int) ($issue['existing_dorna_product_id'] ?? 0);
+        switch ($reason) {
+            case 'product_link':
+                return $variation > 0
+                    ? sprintf(__('این کالای درنا قبلاً به محصول سایت %1$d و مدل %2$d وصل شده است؛ اتصال قبلی را بررسی کنید.', 'wp-dorna'), $site, $variation)
+                    : sprintf(__('این کالای درنا قبلاً به محصول سایت %d وصل شده است؛ اتصال قبلی را بررسی کنید.', 'wp-dorna'), $site);
+            case 'target_link':
+                return $dorna > 0
+                    ? sprintf(__('این مدل سایت قبلاً به کالای درنا با شناسه %d وصل شده است؛ اتصال قبلی را بررسی کنید.', 'wp-dorna'), $dorna)
+                    : __('این محصول سایت اتصال دیگری دارد؛ اتصال قبلی را بررسی کنید.', 'wp-dorna');
+            case 'group_link':
+            case 'group_batch':
+                return sprintf(__('گروه این کالا به محصول سایت %d وصل است؛ اتصال گروه و مدل‌ها را بررسی کنید.', 'wp-dorna'), $site);
+            case 'product_missing':
+                return __('کالا در کسب‌وکار متصل پیدا نشد؛ حساب اتصال و وجود کالا را بررسی کنید.', 'wp-dorna');
+            case 'sku_mismatch':
+                return sprintf(__('کد ثبت‌شده برای کالا در درنا «%s» است؛ کد محصول سایت را بررسی کنید.', 'wp-dorna'), (string) ($issue['expected_sku'] ?? ''));
+            case 'group_mismatch':
+                return sprintf(__('گروه ثبت‌شده برای این کالا در درنا با اطلاعات سایت متفاوت است (شناسه گروه درنا: %d).', 'wp-dorna'), (int) ($issue['expected_dorna_group_id'] ?? 0));
+            case 'local_product_link':
+                return sprintf(__('این مدل در خود سایت به کالای درنا با شناسه %d وصل شده است؛ اتصال قبلی را بررسی کنید.', 'wp-dorna'), $dorna);
+            case 'local_group_link':
+                return sprintf(__('گروه ثبت‌شده روی محصول سایت با شناسه گروه %d متفاوت است؛ اتصال گروه را بررسی کنید.', 'wp-dorna'), (int) ($issue['expected_dorna_group_id'] ?? 0));
+            case 'product_or_sku':
+                return __('کالا یا کد آن در درنا تأیید نشد؛ کد کالا و حساب متصل را بررسی کنید.', 'wp-dorna');
+            case 'group':
+                return __('گروه کالا با درنا یکسان نیست؛ گروه و مدل کالا را بررسی کنید.', 'wp-dorna');
+            case 'duplicate_product':
+                return __('چند مدل سایت به یک کالای درنا اشاره می‌کنند؛ کدهای مدل‌ها را بررسی کنید.', 'wp-dorna');
+            case 'duplicate_site_product':
+                return __('چند کالای درنا به یک مدل سایت اشاره می‌کنند؛ اتصال مدل را بررسی کنید.', 'wp-dorna');
+            default:
+                return __('کالا یا مدل سایت اتصال دیگری دارد؛ اتصال قبلی را بررسی کنید.', 'wp-dorna');
         }
     }
 

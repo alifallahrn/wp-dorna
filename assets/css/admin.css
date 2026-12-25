@@ -309,7 +309,7 @@ body.wpd-screen { background: #F9FAFB; }
 .wpd-immediate-dialog .wpd-sync-intro { color: #42516a; font-size: 13px; line-height: 2; }
 .wpd .wpd-immediate-dialog .wpd-sync-intro p { margin: 0; }
 .wpd .wpd-immediate-dialog .wpd-sync-intro__notice { margin-top: 14px; padding: 12px 14px; border: 1px solid #f1e3ba; border-radius: 11px; background: #fffbef; color: #785b1c; font-size: 12px; }
-.wpd-immediate-dialog .wpd-sync-result { margin-top: 16px; padding: 14px 16px; border: 1px solid #cfe8d7; border-radius: 12px; background: #f2faf5; color: #17633c; font-size: 13px; line-height: 2; }
+.wpd-immediate-dialog .wpd-sync-result { white-space: pre-line; margin-top: 16px; padding: 14px 16px; border: 1px solid #cfe8d7; border-radius: 12px; background: #f2faf5; color: #17633c; font-size: 13px; line-height: 2; }
 .wpd-immediate-dialog .wpd-sync-result.is-error { border-color: #f1d1cd; background: #fff7f6; color: #9b2c22; }
 .wpd .wpd-immediate-dialog .wpd-sync-result p { margin: 4px 0 0; }
 .wpd-immediate-dialog .wpd-sync-conflict { margin-top: 14px; padding: 14px; border: 1px solid #eadbb8; border-radius: 12px; background: #fffaf0; font-size: 12px; line-height: 2; }
