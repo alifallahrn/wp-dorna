@@ -47,7 +47,15 @@ namespace {
     }
     $saveCount = 0;
     $oldLive = false;
-    function wc_get_product($id) { global $oldLive; if ($id === 15373 && $oldLive) { return new WC_Product($id, 'variation'); } if ($id === 15362) { return new WC_Product($id, 'variable'); } if ($id === 16899) { return new WC_Product($id, 'variation'); } return false; }
+    $cachedOld = false;
+    $databaseFailure = false;
+    $wpdb = new class {
+        public $posts = 'wp_posts';
+        public $last_error = '';
+        public function prepare($sql, $id) { return $id; }
+        public function get_var($query) { global $oldLive, $databaseFailure; $this->last_error = $databaseFailure ? 'DB error' : ''; return $oldLive ? 'publish' : null; }
+    };
+    function wc_get_product($id) { global $oldLive, $cachedOld; if ($id === 15373 && ($oldLive || $cachedOld)) { return new WC_Product($id, 'variation'); } if ($id === 15362) { return new WC_Product($id, 'variable'); } if ($id === 16899) { return new WC_Product($id, 'variation'); } return false; }
     function get_post_meta($id, $key, $single) { return $id === 16899 && $key === '_dorna_product_id' ? '42' : ''; }
     function update_post_meta($id, $key, $value) {}
     function get_woocommerce_currency() { return 'IRT'; }
@@ -66,7 +74,12 @@ namespace {
     $live = $sync->sync(15362, $result->get_error_data()['confirmation']);
     if (!is_wp_error($live) || $live->get_error_code() !== 'previous_variation_exists' || $saveCount !== 0 || count($reporter->calls) !== 0) { fwrite(STDERR, "FAIL active previous variation must block move\n"); exit(1); }
     $oldLive = false;
+    $databaseFailure = true;
+    $failed = $sync->sync(15362, $result->get_error_data()['confirmation']);
+    if (!is_wp_error($failed) || $failed->get_error_code() !== 'previous_variation_lookup_failed' || $saveCount !== 0 || count($reporter->calls) !== 0) { fwrite(STDERR, "FAIL database error must block move\n"); exit(1); }
+    $databaseFailure = false;
+    $cachedOld = true;
     $confirmed = $sync->sync(15362, $result->get_error_data()['confirmation']);
     if ($confirmed !== true || $reporter->calls[0][0]['old_woo_variation_id'] !== 15373 || $reporter->calls[0][0]['woo_variation_id'] !== 16899 || $saveCount !== 1) { fwrite(STDERR, "FAIL confirmed move\n"); exit(1); }
-    echo "PASS explicit confirmation moves the recreated variation\n";
+    echo "PASS database checks ignore stale cache and block live or unverified variations\n";
 }

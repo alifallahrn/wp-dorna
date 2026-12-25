@@ -152,9 +152,14 @@ class SingleSync
             $previousVariation = (int) ($previous['variation_id'] ?? 0);
             $targetVariation = $variable ? (int) $target->get_id() : 0;
             if ($variable && $previousVariation > 0 && $previousVariation !== $targetVariation) {
-                $oldTarget = wc_get_product($previousVariation);
-                if ($oldTarget && $oldTarget->get_status() !== 'trash') {
-                    return new WP_Error('previous_variation_exists', sprintf(__('مدل قبلی %1$d برای کد %2$s هنوز در سایت وجود دارد؛ قبل از تغییر اتصال، آن مدل را بررسی کنید.', 'wp-dorna'), $previousVariation, $sku));
+                // Read the current database row, not a possibly stale WooCommerce object cache.
+                global $wpdb;
+                $oldStatus = $wpdb->get_var($wpdb->prepare("SELECT post_status FROM {$wpdb->posts} WHERE ID = %d", $previousVariation));
+                if ($wpdb->last_error !== '') {
+                    return new WP_Error('previous_variation_lookup_failed', __('بررسی مدل قبلی در پایگاه داده انجام نشد؛ اتصال تغییر نکرد. دوباره تلاش کنید.', 'wp-dorna'));
+                }
+                if ($oldStatus !== null && $oldStatus !== 'trash') {
+                    return new WP_Error('previous_variation_exists', sprintf(__('مدل قبلی %1$d برای کد %2$s هنوز در پایگاه داده سایت وجود دارد؛ قبل از تغییر اتصال، آن مدل را بررسی کنید.', 'wp-dorna'), $previousVariation, $sku));
                 }
                 if ($oldId && $oldId !== $newId) {
                     return new WP_Error('multiple_link_changes', __('اتصال کالای درنا و شناسه مدل سایت هر دو تغییر کرده‌اند؛ ابتدا اتصال مدل قبلی را بررسی کنید.', 'wp-dorna'));
