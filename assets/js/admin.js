@@ -86,7 +86,7 @@
         function note(s) {
             var parts = [];
             if (s.status === 'running' && s.consecutive_errors > 0) {
-                parts.push('درنا پاسخ نداد؛ بعد از چند لحظه دوباره تلاش می‌شود (' + fa(s.consecutive_errors) + ' از ۵).');
+                parts.push('خطایی در سینک رخ داد؛ بعد از چند لحظه دوباره تلاش می‌شود (' + fa(s.consecutive_errors) + ' از ۵).');
             }
             if (s.status === 'failed' && s.last_error) {
                 parts.push('آخرین خطا: ' + s.last_error + ' — بعد از رفع مشکل «ادامه» را بزنید.');
@@ -125,6 +125,30 @@
                 var li = document.createElement('li');
                 li.textContent = line;
                 errors.appendChild(li);
+            });
+
+            var issues = s.link_issues || [];
+            $('#wpd-fs-issues').hidden = !issues.length;
+            $('#wpd-fs-issues-count').textContent = fa(issues.length);
+            var issueList = $('#wpd-fs-issues-list');
+            issueList.textContent = '';
+            issues.forEach(function (item) {
+                var li = document.createElement('li');
+                var link = document.createElement('a');
+                link.href = 'post.php?post=' + encodeURIComponent(item.woo_product_id) + '&action=edit';
+                link.textContent = item.sku || ('محصول ' + fa(item.woo_product_id));
+                li.appendChild(link);
+                var reasons = {
+                    duplicate_sku: 'این کد برای چند محصول سایت ثبت شده؛ کدها را بررسی کنید تا هر کالا یکتا باشد.',
+                    write_failed: 'بروزرسانی این محصول انجام نشد؛ گزارش‌های افزونه و وضعیت محصول را بررسی کنید.',
+                    product_or_sku: 'کد کالا با درنا یکسان نیست یا کالا دیگر در دسترس نیست؛ کد و کالای متناظر را بررسی کنید.',
+                    group: 'گروه این کالا با درنا یکسان نیست؛ گروه و مدل کالا را بررسی کنید.',
+                    duplicate_product: 'این کالای درنا چند بار در اتصال‌ها دیده شده؛ اتصال تکراری را بررسی کنید.',
+                    duplicate_site_product: 'این محصول سایت به چند کالا پیشنهاد شده؛ اتصال تکراری را بررسی کنید.',
+                    existing_link: 'این کالا یا گروه آن اتصال دیگری دارد؛ اتصال قبلی را بررسی و در صورت نیاز اصلاح کنید.'
+                };
+                li.appendChild(document.createTextNode(' — ' + (reasons[item.reason] || reasons.existing_link)));
+                issueList.appendChild(li);
             });
 
             var report = $('#wpd-fs-report');

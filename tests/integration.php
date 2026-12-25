@@ -41,7 +41,7 @@ $tmp = sys_get_temp_dir() . '/wp-dorna-test-' . uniqid();
 add_filter('upload_dir', function ($d) use ($tmp) { return array_merge($d, array('basedir' => $tmp)); });
 
 $option_keys = array(WP_DORNA_OPTION_NAME, Status::OPTION, Status::LAST_UPDATE_OPTION, FullSync::STATE_OPTION, FullSync::SEEN_OPTION, FullSync::REPORT_OPTION,
-    FullSync::LEGACY_LINK_SYNC_OPTION, \WPDorna\Sync\ProductLinkReporter::OPTION, 'wp_dorna_lock_products', 'wp_dorna_lock_retry', 'wp_dorna_lock_full_sync', 'wp_dorna_lock_product_links', Connection::OPTION, 'wp_dorna_wizard', 'wp_dorna_lock_ownership-test');
+    FullSync::LEGACY_LINK_SYNC_OPTION, \WPDorna\Sync\ProductLinkReporter::OPTION, \WPDorna\Sync\ProductLinkReporter::ISSUES_OPTION, 'wp_dorna_lock_products', 'wp_dorna_lock_retry', 'wp_dorna_lock_full_sync', 'wp_dorna_lock_product_links', Connection::OPTION, 'wp_dorna_wizard', 'wp_dorna_lock_ownership-test');
 $backup = array();
 foreach ($option_keys as $key) { $backup[$key] = get_option($key, '__none__'); }
 
@@ -188,7 +188,7 @@ try {
     $page = function ($data, $current = 1, $last = 1, $time = '2026-11-01T12:00:00+03:30') {
         return array('current_page' => $current, 'last_page' => $last, 'total' => 3, 'server_time' => $time, 'data' => $data);
     };
-    $item = array('sku' => ' zz-test-1 ', 'stock' => 7, 'sale_price' => 20000, 'original_price' => 20000, 'is_active' => true);
+    $item = array('id' => 9001, 'sku' => ' zz-test-1 ', 'stock' => 7, 'sale_price' => 20000, 'original_price' => 20000, 'is_active' => true);
 
     $fake = function ($m, $u) { return array(500, array()); };
     $requests = array();
@@ -208,7 +208,7 @@ try {
     $services->incremental->run();
     check('incremental: failing page 2 does not advance the time', Status::synced_until() === '2026-10-01T00:00:00+03:30');
 
-    $fake = function ($m, $u) use ($page, $item) { return array(200, $page(array($item))); };
+    $fake = function ($m, $u, $body) use ($page, $item) { return $m === 'POST' && strpos($u, 'site/product-sync') !== false ? array(200, array('matched' => count($body['items']))) : array(200, $page(array($item))); };
     $services->incremental->run();
     check('incremental: success stores Dorna server_time', Status::synced_until() === '2026-11-01T12:00:00+03:30');
     check('incremental: a success clears the error and its kind', Status::get()['last_error'] === null && Status::get()['error_kind'] === null);
@@ -226,7 +226,7 @@ try {
     $order->save();
     $cleanup[] = function () use ($order) { $order->delete(true); };
 
-    $fake = function ($m, $u) use ($page, $item) { return array(200, $page(array(array_merge($item, array('stock' => 99))))); };
+    $fake = function ($m, $u, $body) use ($page, $item) { return $m === 'POST' && strpos($u, 'site/product-sync') !== false ? array(200, array('matched' => count($body['items']))) : array(200, $page(array(array_merge($item, array('stock' => 99))))); };
     $services->incremental->run();
     check('stock held: Dorna stock ignored while the order has no invoice in Dorna', (int) wc_get_product($product->get_id())->get_stock_quantity() !== 99
         && Status::get()['last_stats']['stock_held'] === 1);
@@ -302,7 +302,7 @@ try {
     $fake = function ($method, $url, $body) use ($singleItem) {
         if (strpos($url, 'site/product-links/') !== false) { return array(200, array('links' => array())); }
         if ($method === 'POST' && strpos($url, 'site/product-sync') !== false) {
-            return array(200, array('ok' => true));
+            return array(200, array('ok' => true, 'matched' => count($body['items'])));
         }
         return array(200, $singleItem);
     };
@@ -314,7 +314,7 @@ try {
         return $method === 'POST' ? array(503, array()) : array(200, $singleItem);
     };
     $singleResult = $services->single->sync($product->get_id());
-    check('single sync: report failure is visible and queued', is_wp_error($singleResult) && $singleResult->get_error_code() === 'product_link_report_failed' && $services->product_links->pending_count() > 0);
+    check('single sync: report failure is visible before updating the product', is_wp_error($singleResult) && $singleResult->get_error_code() === 'product_link_report_failed');
     delete_option(\WPDorna\Sync\ProductLinkReporter::OPTION);
     $newItem = $singleItem;
     $newItem['id'] = 9005;
@@ -367,6 +367,19 @@ try {
     $relinks = array_values(array_filter($requests, function ($r) { return strpos($r['url'], 'site/product-relink') !== false; }));
     check('variable sync: confirmation sends all models in one operation', $confirmed === true && count($relinks) === 1 && count($relinks[0]['body']['items']) === 2 && (int) get_post_meta($variableSync->get_id(), '_dorna_group_id', true) === 8002);
 
+    // A partially rejected report must keep only the rejected item for retry.
+    delete_option(\WPDorna\Sync\ProductLinkReporter::OPTION);
+    $fake = function ($method, $url, $body) {
+        return array(200, array('matched' => 1, 'ignored' => 1, 'conflicts' => 0, 'rejected' => array(array('index' => 1, 'reason' => 'product_or_sku'))));
+    };
+    $linkA = array('dorna_product_id' => 1001, 'woo_product_id' => 2001, 'sku' => 'GOOD');
+    $linkB = array('dorna_product_id' => 1002, 'woo_product_id' => 2002, 'sku' => 'BAD');
+    $reported = $services->product_links->report(array($linkA, $linkB));
+    $pending = get_option(\WPDorna\Sync\ProductLinkReporter::OPTION);
+    check('link report: successful items removed and rejected SKU visible', is_wp_error($reported) && strpos($reported->get_error_message(), 'BAD') !== false && count($pending) === 0 && count($services->product_links->issues()) === 1);
+    delete_option(\WPDorna\Sync\ProductLinkReporter::OPTION);
+    delete_option(\WPDorna\Sync\ProductLinkReporter::ISSUES_OPTION);
+
     // --------------------------------------------------------------- full sync
     $fs = $services->full_sync;
     $fullItem = $item;
@@ -377,7 +390,7 @@ try {
             return array(200, array('ok' => true, 'matched' => count($body['items'] ?? array())));
         }
         if (strpos($u, 'page=2') !== false) {
-            return array(200, $page(array(array('sku' => 'ZZ-NOT-IN-STORE', 'stock' => 9, 'sale_price' => 5000, 'is_active' => true)), 2, 2, '2026-11-01T13:00:00+03:30'));
+            return array(200, $page(array(array('id' => 9999, 'sku' => 'ZZ-NOT-IN-STORE', 'stock' => 9, 'sale_price' => 5000, 'is_active' => true)), 2, 2, '2026-11-01T13:00:00+03:30'));
         }
         return array(200, $page(array($fullItem, array('sku' => 'ZZ-INACTIVE', 'stock' => 1, 'sale_price' => 1, 'is_active' => false)), 1, 2));
     };
@@ -396,6 +409,16 @@ try {
     $saved = get_option(FullSync::STATE_OPTION);
     check('full sync: error keeps the page and pauses with backoff', $state['page'] === 2 && $state['consecutive_errors'] === 1 && $saved['next_allowed_at'] - microtime(true) > 25);
 
+    // Successful product listing followed by a failed report must count consecutive errors.
+    $saved['next_allowed_at'] = 0; update_option(FullSync::STATE_OPTION, $saved);
+    $fake = function ($method, $url) use ($page, $fullItem) {
+        if ($method === 'POST') { return array(200, array('matched' => 0, 'conflicts' => 1, 'ignored' => 0)); }
+        return array(200, $page(array($fullItem), 2, 2));
+    };
+    $state = $fs->tick(1, false);
+    check('full sync: report failure increments previous error after successful fetch', $state['consecutive_errors'] === 2 && !empty($state['last_error']));
+    delete_option(\WPDorna\Sync\ProductLinkReporter::OPTION);
+
     $fs->pause();
     $n = count($requests);
     $fs->tick(1, false);
@@ -405,11 +428,30 @@ try {
     $state = $fs->tick(1, false);
     check('full sync: completed and counted', $state['status'] === 'completed' && $state['checked'] === 3 && $state['updated'] <= 1 && $state['missing'] === 1 && $state['linked'] === 1);
     $linkReports = array_values(array_filter($requests, function ($request) { return $request['method'] === 'POST' && strpos($request['url'], 'site/product-sync') !== false; }));
-    check('full sync: reports legacy SKU matches to Dorna', count($linkReports) === 1 && $linkReports[0]['body']['items'][0]['dorna_product_id'] === 9001 && $linkReports[0]['body']['items'][0]['woo_product_id'] === $product->get_id());
+    check('full sync: reports legacy SKU matches to Dorna', count($linkReports) >= 1 && $linkReports[0]['body']['items'][0]['dorna_product_id'] === 9001 && $linkReports[0]['body']['items'][0]['woo_product_id'] === $product->get_id());
     check('full sync: minute sync restarts from when the pass began', Status::synced_until() === '2026-11-01T12:00:00+03:30');
     check('full sync: no cron left, report ready', !wp_next_scheduled(FullSync::CRON_HOOK) && is_array($fs->payload()['not_in_dorna_skus']) && $fs->payload()['percent'] === 100);
     $fs->start();
     check('full sync: cancel', $fs->cancel()['status'] === 'cancelled' && !wp_next_scheduled(FullSync::CRON_HOOK));
+
+    // A rejected link is reported separately and must not stop later pages.
+    $priceBeforeRejection = wc_get_product($product->get_id())->get_regular_price();
+    $rejectedItem = array_merge($fullItem, array('sale_price' => 999990, 'original_price' => 999990));
+    $fake = function ($method, $url, $body) use ($page, $rejectedItem) {
+        if ($method === 'POST' && strpos($url, 'site/product-sync') !== false) {
+            return array(200, array('matched' => 0, 'conflicts' => 1, 'ignored' => 0, 'rejected' => array(array('index' => 0, 'reason' => 'existing_link'))));
+        }
+        if (strpos($url, 'page=2') !== false) { return array(200, $page(array(), 2, 2)); }
+        return array(200, $page(array($rejectedItem), 1, 2));
+    };
+    $fs->start();
+    $state = $fs->tick(1, false);
+    check('full sync: rejected link becomes an issue and later pages continue', $state['page'] === 2 && $state['status'] === 'running' && count($fs->payload()['link_issues']) === 1);
+    check('full sync: rejected link does not change the price', wc_get_product($product->get_id())->get_regular_price() === $priceBeforeRejection);
+    $saved = get_option(FullSync::STATE_OPTION); $saved['next_allowed_at'] = 0; update_option(FullSync::STATE_OPTION, $saved);
+    $state = $fs->tick(1, false);
+    check('full sync: completes with the rejected product still visible', $state['status'] === 'completed' && count($fs->payload()['link_issues']) === 1);
+    delete_option(\WPDorna\Sync\ProductLinkReporter::ISSUES_OPTION);
 
     // --------------------------------------- incremental match links retry durably
     $incrementalProduct = new WC_Product_Simple();

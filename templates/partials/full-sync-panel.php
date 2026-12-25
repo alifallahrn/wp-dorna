@@ -39,6 +39,11 @@ defined('ABSPATH') || exit;
     <p class="wpd-note" id="wpd-fs-note"></p>
     <ul class="wpd-errors" id="wpd-fs-errors"></ul>
 
+    <details class="wpd-details" id="wpd-fs-issues" hidden open>
+        <summary><?php esc_html_e('کالاهای نیازمند بررسی', 'wp-dorna'); ?> (<span id="wpd-fs-issues-count">۰</span>)</summary>
+        <p class="wpd-muted"><?php esc_html_e('اتصال این کالاها تأیید نشده است و ممکن است قیمت یا موجودی آن‌ها پیش از ثبت خطا تغییر کرده باشد. اتصال، قیمت و موجودی را بررسی و پس از اصلاح، سینک کامل را دوباره اجرا کنید.', 'wp-dorna'); ?></p>
+        <ul id="wpd-fs-issues-list"></ul>
+    </details>
     <details class="wpd-details" id="wpd-fs-report" hidden>
         <summary><?php esc_html_e('کالاهای سایت که در درنا پیدا نشدند', 'wp-dorna'); ?> (<span id="wpd-fs-report-count">۰</span>)</summary>
         <p class="wpd-muted"><?php esc_html_e('این کالاها در درنا نیستند یا غیرفعال‌اند؛ تغییری در آن‌ها داده نشده است.', 'wp-dorna'); ?></p>

@@ -14,6 +14,7 @@ class ProductLinkReporter
 {
     const OPTION = 'wp_dorna_pending_product_links';
     const LOCK = 'product_links';
+    const ISSUES_OPTION = 'wp_dorna_product_link_issues';
     const BATCH_SIZE = 100;
 
     private $client;
@@ -26,7 +27,7 @@ class ProductLinkReporter
     }
 
     /** @param array<int, array<string, mixed>> $links */
-    public function report(array $links)
+    public function report(array $links, $continueOnRejected = false)
     {
         if (!$this->lock->acquire(self::LOCK, 5 * MINUTE_IN_SECONDS)) {
             return new WP_Error('links_busy', __('گزارش اتصال کالاها در حال انجام است.', 'wp-dorna'));
@@ -64,16 +65,105 @@ class ProductLinkReporter
 
             if ((isset($response['conflicts']) && (int) $response['conflicts'] > 0)
                 || (isset($response['ignored']) && (int) $response['ignored'] > 0)) {
+                $rejected = isset($response['rejected']) && is_array($response['rejected']) ? $response['rejected'] : null;
+                $items = array_values($batch);
+                $keys = array_keys($batch);
+                $bad = array();
+                if ($rejected !== null && isset($response['matched']) && (int) $response['matched'] === count($items) - count($rejected)
+                    && count($rejected) === (int) ($response['conflicts'] ?? 0) + (int) ($response['ignored'] ?? 0)) {
+                    foreach ($rejected as $entry) {
+                        if (!isset($entry['index']) || !is_int($entry['index']) || !isset($items[$entry['index']]) || isset($bad[$entry['index']])) {
+                            $bad = array();
+                            break;
+                        }
+                        $bad[$entry['index']] = true;
+                    }
+                }
+                if ($bad) {
+                    $issues = $this->issues();
+                    $names = array();
+                    foreach ($items as $index => $item) {
+                        if (isset($bad[$index])) {
+                            $reason = 'existing_link';
+                            foreach ($rejected as $entry) {
+                                if ($entry['index'] === $index) { $reason = (string) ($entry['reason'] ?? 'existing_link'); break; }
+                            }
+                            $issues[$keys[$index]] = array('sku' => (string) ($item['sku'] ?? ''), 'woo_product_id' => (int) $item['woo_product_id'], 'woo_variation_id' => (int) ($item['woo_variation_id'] ?? 0), 'reason' => $reason);
+                            $names[] = (string) ($item['sku'] ?? '') . ' (شناسه سایت: ' . (int) (!empty($item['woo_variation_id']) ? $item['woo_variation_id'] : $item['woo_product_id']) . ')';
+                        } else {
+                            unset($issues[$keys[$index]]);
+                        }
+                        unset($pending[$keys[$index]]);
+                    }
+                    update_option(self::OPTION, $pending, false);
+                    update_option(self::ISSUES_OPTION, $issues, false);
+                    if ($continueOnRejected) { return true; }
+                    return new WP_Error('links_rejected', sprintf(__('اتصال این کالاها تأیید نشد: %s. کد کالا و اتصال قبلی را بررسی کنید.', 'wp-dorna'), implode('، ', array_slice($names, 0, 10))));
+                }
                 return new WP_Error('links_rejected', __('درنا بعضی اتصال‌ها را نپذیرفت؛ کد کالا و اتصال قبلی را بررسی کنید.', 'wp-dorna'));
             }
 
+            $issues = $this->issues();
             foreach (array_keys($batch) as $key) {
-                unset($pending[$key]);
+                unset($pending[$key], $issues[$key]);
             }
+            update_option(self::ISSUES_OPTION, $issues, false);
 
             update_option(self::OPTION, $pending, false);
 
             return true;
+        } finally {
+            $this->lock->release(self::LOCK);
+        }
+    }
+
+    /** Confirm precisely these matches before a caller changes stock or price.
+     * @return array<string, bool>|WP_Error
+     */
+    public function confirm_matches(array $links)
+    {
+        if (!$this->lock->acquire(self::LOCK, 5 * MINUTE_IN_SECONDS)) {
+            return new WP_Error('links_busy', __('گزارش اتصال کالاها در حال انجام است.', 'wp-dorna'));
+        }
+        try {
+            $approved = array();
+            $issues = $this->issues();
+            $pending = $this->pending();
+            foreach (array_chunk($links, self::BATCH_SIZE) as $batch) {
+                $response = $this->client->post_data('site/product-sync', array('items' => $batch));
+                if (is_wp_error($response)) { return $response; }
+                $rejected = $response['rejected'] ?? array();
+                $matched = $response['matched'] ?? null;
+                $conflicts = $response['conflicts'] ?? 0;
+                $ignored = $response['ignored'] ?? 0;
+                if (!is_array($rejected) || !is_numeric($matched) || !is_numeric($conflicts) || !is_numeric($ignored)
+                    || (int) $matched < 0 || (int) $conflicts < 0 || (int) $ignored < 0
+                    || (int) $matched + count($rejected) !== count($batch)
+                    || count($rejected) !== (int) $conflicts + (int) $ignored) {
+                    return new WP_Error('links_unconfirmed', __('درنا نتیجه اتصال همه کالاها را تأیید نکرد؛ دوباره تلاش کنید.', 'wp-dorna'));
+                }
+                $bad = array();
+                foreach ($rejected as $entry) {
+                    if (!is_array($entry) || !isset($entry['index']) || !is_int($entry['index'])
+                        || !isset($batch[$entry['index']]) || isset($bad[$entry['index']])) {
+                        return new WP_Error('links_unconfirmed', __('پاسخ اتصال کالاها نامعتبر بود؛ دوباره تلاش کنید.', 'wp-dorna'));
+                    }
+                    $bad[$entry['index']] = (string) ($entry['reason'] ?? 'existing_link');
+                }
+                foreach ($batch as $index => $link) {
+                    $key = implode(':', array((int) $link['dorna_product_id'], (int) $link['woo_product_id'], (int) ($link['woo_variation_id'] ?? 0)));
+                    unset($pending[$key]);
+                    if (isset($bad[$index])) {
+                        $issues[$key] = array('sku' => (string) ($link['sku'] ?? ''), 'woo_product_id' => (int) $link['woo_product_id'], 'woo_variation_id' => (int) ($link['woo_variation_id'] ?? 0), 'reason' => $bad[$index]);
+                    } else {
+                        $approved[$key] = true;
+                        unset($issues[$key]);
+                    }
+                }
+                update_option(self::OPTION, $pending, false);
+                update_option(self::ISSUES_OPTION, $issues, false);
+            }
+            return $approved;
         } finally {
             $this->lock->release(self::LOCK);
         }
@@ -104,6 +194,9 @@ class ProductLinkReporter
                 }
             }
             update_option(self::OPTION, $pending, false);
+            foreach ($links as $link) {
+                $this->clear_issues_for($link['woo_product_id'], $link['woo_variation_id'] ?? 0);
+            }
             return true;
         } finally {
             $this->lock->release(self::LOCK);
@@ -131,6 +224,7 @@ class ProductLinkReporter
                 }
             }
             update_option(self::OPTION, $pending, false);
+            $this->clear_issues_for($link['woo_product_id'], $link['woo_variation_id'] ?? 0);
             return true;
         } finally {
             $this->lock->release(self::LOCK);
@@ -162,10 +256,55 @@ class ProductLinkReporter
                 }
             }
             update_option(self::OPTION, $pending, false);
+            $this->clear_issues_for($parentId, $variationId);
             return true;
         } finally {
             $this->lock->release(self::LOCK);
         }
+    }
+
+    /** Record local matching failures without dropping previously unresolved items. */
+    public function record_writer_issues(array $found, array $resolved)
+    {
+        if (!$this->lock->acquire(self::LOCK, 5 * MINUTE_IN_SECONDS)) {
+            return new WP_Error('links_busy', __('گزارش اتصال کالاها در حال انجام است.', 'wp-dorna'));
+        }
+        try {
+            $issues = $this->issues();
+            foreach ($issues as $key => $issue) {
+                if (strpos((string) $key, 'writer:') === 0 && in_array((int) ($issue['dorna_product_id'] ?? 0), $resolved, true)) {
+                    unset($issues[$key]);
+                }
+            }
+            foreach ($found as $issue) {
+                $key = 'writer:' . (int) $issue['dorna_product_id'] . ':' . (int) $issue['woo_product_id'] . ':' . (int) $issue['woo_variation_id'];
+                $issues[$key] = $issue;
+            }
+            update_option(self::ISSUES_OPTION, $issues, false);
+            return true;
+        } finally {
+            $this->lock->release(self::LOCK);
+        }
+    }
+
+    /** Remove resolved issues only after the remote operation confirms the change. */
+    private function clear_issues_for($parentId, $variationId)
+    {
+        $issues = $this->issues();
+        foreach ($issues as $key => $issue) {
+            if ((int) ($issue['woo_product_id'] ?? 0) === (int) $parentId
+                && (int) ($issue['woo_variation_id'] ?? 0) === (int) $variationId) {
+                unset($issues[$key]);
+            }
+        }
+        update_option(self::ISSUES_OPTION, $issues, false);
+    }
+
+    /** Conflicts remain visible until a later report confirms the same link. */
+    public function issues()
+    {
+        $issues = get_option(self::ISSUES_OPTION, array());
+        return is_array($issues) ? $issues : array();
     }
 
     public function pending_count()

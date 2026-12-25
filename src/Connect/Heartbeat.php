@@ -56,6 +56,7 @@ class Heartbeat
                 'trigger'     => $full['trigger'],
                 'checked'     => $full['checked'],
                 'updated'     => $full['updated'],
+                'link_issues' => count((array) get_option(\WPDorna\Sync\ProductLinkReporter::ISSUES_OPTION, array())),
             ),
             'orders'         => array(
                 'sent_30d'         => $orders['sent'],

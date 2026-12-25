@@ -140,6 +140,10 @@ class IncrementalSync
                     continue;
                 }
 
+                if (empty($product['id']) || (int) $product['id'] <= 0) {
+                    $this->fail(__('شناسه کالا در پاسخ درنا موجود نیست؛ بروزرسانی انجام نشد.', 'wp-dorna'));
+                    return;
+                }
                 $products[$key] = $product;
             }
 
@@ -152,19 +156,26 @@ class IncrementalSync
         } while ($has_more && $page <= self::MAX_PAGES);
 
         $stats = array('fetched' => count($products));
-        $links = array();
 
         if ($products || $inactive) {
-            $result = $this->writer->apply_batch($products, $inactive);
-            $links = array_values(array_filter($result['links'], function ($link) {
-                return !empty($link['dorna_product_id']);
-            }));
-            unset($result['matched']);
-            unset($result['links']);
+            $preview = $this->writer->apply_batch($products, $inactive, null, true);
+            $approved = $this->product_links->confirm_matches($preview['links']);
+            if (is_wp_error($approved)) {
+                $this->fail('تأیید اتصال کالاهای سایت ناموفق بود: ' . $approved->get_error_message(), self::kind($approved));
+                return;
+            }
+            $result = $this->writer->apply_batch($products, $inactive, $approved);
+            $recorded = $this->product_links->record_writer_issues($result['issues'], $result['resolved_issue_ids']);
+            if (is_wp_error($recorded)) {
+                $this->fail('ثبت مشکلات کالا ناموفق بود: ' . $recorded->get_error_message(), self::kind($recorded));
+                return;
+            }
+            unset($result['matched'], $result['links'], $result['issues'], $result['resolved_issue_ids']);
             $stats = array_merge($stats, $result);
         }
 
-        $reported = $this->product_links->report($links);
+        // Older queued reports are independent of the matches confirmed above.
+        $reported = $this->product_links->report(array(), true);
         if (is_wp_error($reported)) {
             $this->fail('گزارش اتصال کالاهای سایت ناموفق بود: ' . $reported->get_error_message(), self::kind($reported));
             return;

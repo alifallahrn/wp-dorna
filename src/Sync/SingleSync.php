@@ -203,6 +203,15 @@ class SingleSync
             }
         }
 
+        if (!$relink) {
+            foreach ($links as &$link) { unset($link['old_product_id']); }
+            unset($link);
+            $approved = $this->product_links->confirm_matches($links);
+            if (is_wp_error($approved) || count($approved) !== count($links)) {
+                return new WP_Error('product_link_report_failed', __('اتصال کالا در درنا تأیید نشد؛ اتصال قبلی را بررسی و دوباره تلاش کنید.', 'wp-dorna'));
+            }
+        }
+
         $currency = get_woocommerce_currency();
         $pending = $this->writer->pending_invoice_product_ids();
         foreach ($items as $item) {
@@ -222,16 +231,6 @@ class SingleSync
             update_post_meta($product_id, '_dorna_group_id', $newGroup);
         } elseif ($variable && $oldGroup > 0 && $relink) {
             delete_post_meta($product_id, '_dorna_group_id');
-        }
-        if (!$relink) {
-            foreach ($links as &$link) {
-                unset($link['old_product_id']);
-            }
-            unset($link);
-            $result = $this->product_links->report($links);
-            if (is_wp_error($result)) {
-                return new WP_Error('product_link_report_failed', __('کالا در سایت بروزرسانی شد، اما ثبت اتصال در درنا انجام نشد؛ دوباره تلاش کنید.', 'wp-dorna'));
-            }
         }
         return true;
     }
