@@ -109,6 +109,7 @@ class FullSync
             'errors'             => array(),
             'last_error'         => null,
             'consecutive_errors' => 0,
+            'draining_links'     => false,
             'next_allowed_at'    => 0,
         );
     }
@@ -325,6 +326,24 @@ class FullSync
 
     private function process_page(array $state)
     {
+        if (!empty($state['draining_links'])) {
+            $reported = $this->product_links->report(array(), true);
+            if (is_wp_error($reported)) {
+                $this->register_error($state, $reported->get_error_message());
+            } else {
+                $state['consecutive_errors'] = 0;
+                $state['last_error'] = null;
+                if ($this->product_links->pending_count() === 0) {
+                    $state['draining_links'] = false;
+                    $this->finish($state);
+                } else {
+                    $state['next_allowed_at'] = microtime(true) + $this->delay();
+                }
+            }
+            $this->save_progress($state);
+            return;
+        }
+
         $response = $this->client->get_data(Client::PRODUCTS_ENDPOINT . '?' . http_build_query(array('page' => $state['page'], 'include_inactive' => 1)));
 
         if (!is_wp_error($response) && (!isset($response['data']) || !is_array($response['data']))) {
@@ -336,8 +355,6 @@ class FullSync
             $this->save_progress($state);
             return;
         }
-
-        $state['consecutive_errors'] = 0;
 
         if (empty($state['server_time'])) {
             $state['server_time'] = !empty($response['server_time']) ? $response['server_time'] : Time::now_iso();
@@ -360,23 +377,33 @@ class FullSync
                 continue;
             }
 
-            $products[$key] = $product;
-        }
-
-        $result = $this->writer->apply_batch($products, $inactive);
-
-        $links = array_values(array_filter($result['links'], function ($link) {
-            return !empty($link['dorna_product_id']);
-        }));
-        if ($links) {
-            $reported = $this->product_links->report($links);
-            if (is_wp_error($reported)) {
-                $this->register_error($state, $reported->get_error_message());
+            if (empty($product['id']) || (int) $product['id'] <= 0) {
+                $this->register_error($state, __('شناسه کالا در پاسخ درنا موجود نیست؛ بروزرسانی انجام نشد.', 'wp-dorna'));
                 $this->save_progress($state);
                 return;
             }
+            $products[$key] = $product;
         }
 
+        // A SKU match is only a candidate until Dorna confirms the exact link.
+        $preview = $this->writer->apply_batch($products, $inactive, null, true);
+        $approved = $this->product_links->confirm_matches($preview['links']);
+        if (is_wp_error($approved)) {
+            $this->register_error($state, $approved->get_error_message());
+            $this->save_progress($state);
+            return;
+        }
+        $result = $this->writer->apply_batch($products, $inactive, $approved);
+        $recorded = $this->product_links->record_writer_issues($result['issues'], $result['resolved_issue_ids']);
+        if (is_wp_error($recorded)) {
+            $this->register_error($state, $recorded->get_error_message());
+            $this->save_progress($state);
+            return;
+        }
+        $links = $result['links'];
+
+        $state['consecutive_errors'] = 0;
+        $state['last_error'] = null;
         $state['checked']    += count($response['data']);
         $state['updated']    += $result['updated'];
         $state['unchanged']  += $result['unchanged'];
@@ -402,6 +429,9 @@ class FullSync
 
         if ($has_more) {
             $state['page']++;
+            $state['next_allowed_at'] = microtime(true) + $this->delay();
+        } elseif ($state['status'] === 'running' && $this->product_links->pending_count() > 0) {
+            $state['draining_links'] = true;
             $state['next_allowed_at'] = microtime(true) + $this->delay();
         } elseif ($state['status'] === 'running') {
             $this->finish($state);
@@ -469,6 +499,7 @@ class FullSync
         $state['percent']           = $percent;
         $state['pages_left']        = max(0, $state['last_page'] - $state['page'] + 1);
         $state['delay']             = $this->delay();
+        $state['link_issues'] = array_values($this->product_links->issues());
         $state['not_in_dorna_skus'] = $state['status'] === 'completed' ? (array) get_option(self::REPORT_OPTION, array()) : array();
         unset($state['next_allowed_at']);
 

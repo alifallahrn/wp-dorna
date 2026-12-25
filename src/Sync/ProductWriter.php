@@ -153,9 +153,9 @@ class ProductWriter
      * @param array $inactive normalized SKU => SKU of products Dorna deactivated (reported, not changed)
      * @return array counters plus `matched`: normalized SKUs that exist in the store
      */
-    public function apply_batch(array $products, array $inactive = array())
+    public function apply_batch(array $products, array $inactive = array(), $approved = null, $preview = false)
     {
-        $stats = array('updated' => 0, 'unchanged' => 0, 'failed' => 0, 'stock_held' => 0, 'inactive' => 0, 'missing' => 0, 'ambiguous' => 0, 'matched' => array(), 'links' => array());
+        $stats = array('updated' => 0, 'unchanged' => 0, 'failed' => 0, 'stock_held' => 0, 'inactive' => 0, 'missing' => 0, 'ambiguous' => 0, 'matched' => array(), 'links' => array(), 'issues' => array(), 'resolved_issue_ids' => array());
 
         $map = $this->sku_map();
         $dorna = $this->dorna_map();
@@ -199,6 +199,9 @@ class ProductWriter
 
                 // Never change several WooCommerce products from one Dorna SKU.
                 $stats['ambiguous']++;
+                foreach ($ids as $issueId) {
+                    $stats['issues'][] = array('dorna_product_id' => $dornaId, 'sku' => (string) $data['sku'], 'woo_product_id' => (int) $issueId, 'woo_variation_id' => 0, 'reason' => 'duplicate_sku');
+                }
                 continue;
             }
 
@@ -209,12 +212,31 @@ class ProductWriter
                         continue;
                     }
 
+                    $knownProduct = (int) get_post_meta($woo_id, self::META_PRODUCT, true);
+                    if ($knownProduct > 0 && $dornaId > 0 && $knownProduct !== $dornaId) {
+                        $stats['ambiguous']++;
+                        $this->logger->warning('محصول سایت به کالای دیگری در درنا وصل است.', array('sku' => $data['sku'], 'product' => $woo_id));
+                        $stats['issues'][] = array('dorna_product_id' => $dornaId, 'sku' => (string) $data['sku'], 'woo_product_id' => $product->is_type('variation') ? (int) $product->get_parent_id() : (int) $woo_id, 'woo_variation_id' => $product->is_type('variation') ? (int) $woo_id : 0, 'reason' => 'existing_link');
+                        continue;
+                    }
+
                     $groupId = isset($data['variant_group_id']) ? (int) $data['variant_group_id'] : 0;
                     $parentId = $product->is_type('variation') ? (int) $product->get_parent_id() : 0;
                     $knownGroup = $parentId > 0 ? (int) get_post_meta($parentId, '_dorna_group_id', true) : 0;
                     if ($groupId > 0 && $knownGroup > 0 && $knownGroup !== $groupId) {
                         $stats['ambiguous']++;
+                        $stats['issues'][] = array('dorna_product_id' => $dornaId, 'sku' => (string) $data['sku'], 'woo_product_id' => $parentId, 'woo_variation_id' => (int) $woo_id, 'reason' => 'group');
                         $this->logger->warning('مدل کالا به گروه دیگری در سایت وصل است.', array('sku' => $data['sku'], 'product' => $woo_id));
+                        continue;
+                    }
+
+                    $link = $this->link_payload($product, $data, $groupId);
+                    if ($preview) {
+                        if ($dornaId > 0) { $stats['links'][] = $link; }
+                        continue;
+                    }
+                    $linkKey = implode(':', array($dornaId, (int) $link['woo_product_id'], (int) ($link['woo_variation_id'] ?? 0)));
+                    if ($approved !== null && empty($approved[$linkKey])) {
                         continue;
                     }
 
@@ -240,8 +262,10 @@ class ProductWriter
                     }
 
                     $stats['links'][] = $this->link_payload($product, $data, $groupId);
+                    $stats['resolved_issue_ids'][] = $dornaId;
                 } catch (Throwable $e) {
                     $stats['failed']++;
+                    $stats['issues'][] = array('dorna_product_id' => $dornaId, 'sku' => (string) $data['sku'], 'woo_product_id' => (int) $woo_id, 'woo_variation_id' => 0, 'reason' => 'write_failed');
                     $this->logger->error('بروزرسانی کالا انجام نشد.', array('sku' => $data['sku'], 'product' => $woo_id, 'reason' => $e->getMessage()));
                 }
             }

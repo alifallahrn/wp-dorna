@@ -24,6 +24,7 @@ function wp_dorna_uninstall_site()
         'wp_dorna_full_sync_seen',
         'wp_dorna_full_sync_report',
         'wp_dorna_pending_product_links',
+        'wp_dorna_product_link_issues',
         'wp_dorna_connection',
         'wp_dorna_wizard',
         'wp_dorna_lock_products',
