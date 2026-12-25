@@ -367,6 +367,24 @@ try {
     $relinks = array_values(array_filter($requests, function ($r) { return strpos($r['url'], 'site/product-relink') !== false; }));
     check('variable sync: confirmation sends all models in one operation', $confirmed === true && count($relinks) === 1 && count($relinks[0]['body']['items']) === 2 && (int) get_post_meta($variableSync->get_id(), '_dorna_group_id', true) === 8002);
 
+    // Deleted/recreated variations of the same parent require explicit confirmation.
+    $requests = array();
+    $fake = function ($method, $url, $body) {
+        if (strpos($url, 'site/product-links/') !== false) { return array(200, array('links' => array(
+            array('product_id' => 8201, 'variation_id' => 99999001, 'name' => 'A', 'sku' => 'ZZ-RELINK-A'),
+            array('product_id' => 8202, 'variation_id' => 99999002, 'name' => 'B', 'sku' => 'ZZ-RELINK-B'),
+        ))); }
+        if (strpos($url, 'site/product-relink') !== false) { return array(200, array('relinked' => true)); }
+        $isA = strpos($url, 'ZZ-RELINK-A') !== false;
+        return array(200, array('id' => $isA ? 8201 : 8202, 'sku' => $isA ? 'ZZ-RELINK-A' : 'ZZ-RELINK-B', 'name' => 'Variation', 'variant_group_id' => 8002, 'stock' => 2, 'sale_price' => 100));
+    };
+    $move = $services->single->sync($variableSync->get_id());
+    $moveData = is_wp_error($move) ? $move->get_error_data() : array();
+    check('instant sync: recreated variations need confirmation showing old and new IDs', is_wp_error($move) && $move->get_error_code() === 'product_link_conflict' && count($moveData['moves']) === 2 && $moveData['moves'][0]['old_variation_id'] === 99999001);
+    $moved = $services->single->sync($variableSync->get_id(), $moveData['confirmation']);
+    $moveRequests = array_values(array_filter($requests, function ($request) { return strpos($request['url'], 'site/product-relink') !== false; }));
+    check('instant sync: confirmed move sends old and new variation IDs', $moved === true && count($moveRequests) === 1 && $moveRequests[0]['body']['items'][0]['old_woo_variation_id'] === 99999001 && $moveRequests[0]['body']['items'][0]['woo_variation_id'] === $variationIds[0]);
+
     // Instant sync must explain which model was rejected without changing prices.
     $beforePrice = wc_get_product($variationIds[0])->get_regular_price();
     $fake = function ($method, $url, $body) {

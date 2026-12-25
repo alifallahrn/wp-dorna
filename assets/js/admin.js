@@ -524,6 +524,9 @@
                             return t.currentProduct + ': ' + oldName + oldSku + ' — ' + t.productId + ' ' + change.old_id + '\n'
                                 + t.newProduct + ': ' + newName + ' (' + change.new_sku + ') — ' + t.productId + ' ' + change.new_id;
                         });
+                        (conflict.moves || []).forEach(function (move) {
+                            rows.push(t.productCode + ' ' + move.sku + ' — ' + t.oldVariation + ': ' + fa(move.old_variation_id) + '، ' + t.newVariation + ': ' + fa(move.new_variation_id));
+                        });
                         if (conflict.old_group && conflict.old_group !== conflict.new_group) {
                             rows.push(t.groupChanged + ': ' + conflict.old_group + ' → ' + (conflict.new_group || '—'));
                         }

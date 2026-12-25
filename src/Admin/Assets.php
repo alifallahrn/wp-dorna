@@ -82,6 +82,8 @@ class Assets
                 'confirmConnect' => __('تأیید و اتصال', 'wp-dorna'),
                 'connectedLabel' => __('متصل به درنا', 'wp-dorna'),
                 'productCode' => __('کد کالا', 'wp-dorna'),
+                'oldVariation' => __('مدل قبلی سایت', 'wp-dorna'),
+                'newVariation' => __('مدل جدید سایت', 'wp-dorna'),
                 'currentProduct' => __('اتصال قبلی', 'wp-dorna'),
                 'newProduct' => __('کالای جدید', 'wp-dorna'),
                 'productId' => __('شناسه درنا', 'wp-dorna'),
