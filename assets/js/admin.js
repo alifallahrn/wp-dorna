@@ -141,13 +141,27 @@
                 var reasons = {
                     duplicate_sku: 'این کد برای چند محصول سایت ثبت شده؛ کدها را بررسی کنید تا هر کالا یکتا باشد.',
                     write_failed: 'بروزرسانی این محصول انجام نشد؛ گزارش‌های افزونه و وضعیت محصول را بررسی کنید.',
+                    product_missing: 'کالا در کسب‌وکار متصل پیدا نشد؛ وجود کالا و اتصال سایت را بررسی کنید.',
+                    sku_mismatch: 'کد کالا در درنا با کد ارسال‌شده فرق دارد؛ کد محصول را بررسی کنید.',
+                    group_mismatch: 'گروه ثبت‌شده برای کالا در درنا با سایت تفاوت دارد؛ گروه کالا را بررسی کنید.',
+                    local_product_link: 'این مدل در سایت به کالای دیگری در درنا وصل است؛ اتصال قبلی را بررسی کنید.',
+                    local_group_link: 'گروه ثبت‌شده روی محصول سایت با گروه کالا در درنا فرق دارد؛ اتصال گروه را بررسی کنید.',
                     product_or_sku: 'کد کالا با درنا یکسان نیست یا کالا دیگر در دسترس نیست؛ کد و کالای متناظر را بررسی کنید.',
                     group: 'گروه این کالا با درنا یکسان نیست؛ گروه و مدل کالا را بررسی کنید.',
                     duplicate_product: 'این کالای درنا چند بار در اتصال‌ها دیده شده؛ اتصال تکراری را بررسی کنید.',
                     duplicate_site_product: 'این محصول سایت به چند کالا پیشنهاد شده؛ اتصال تکراری را بررسی کنید.',
+                    product_link: 'کالای درنا قبلاً به محصول یا مدل دیگری در سایت وصل شده است؛ اتصال قبلی را بررسی کنید.',
+                    target_link: 'مدل سایت قبلاً به کالای دیگری در درنا وصل شده است؛ اتصال قبلی را بررسی کنید.',
+                    group_link: 'گروه کالا قبلاً به محصول دیگری در سایت وصل شده است؛ اتصال گروه را بررسی کنید.',
+                    group_batch: 'گروه کالا به بیش از یک محصول سایت اشاره می‌کند؛ اتصال گروه را بررسی کنید.',
                     existing_link: 'این کالا یا گروه آن اتصال دیگری دارد؛ اتصال قبلی را بررسی و در صورت نیاز اصلاح کنید.'
                 };
-                li.appendChild(document.createTextNode(' — ' + (reasons[item.reason] || reasons.existing_link)));
+                var detail = item.existing_woo_product_id ? ' شناسه محصول سایت: ' + fa(item.existing_woo_product_id) : '';
+                detail += item.existing_woo_variation_id ? '، شناسه مدل: ' + fa(item.existing_woo_variation_id) : '';
+                detail += item.existing_dorna_product_id ? ' شناسه کالای درنا: ' + fa(item.existing_dorna_product_id) : '';
+                detail += item.expected_dorna_group_id ? ' شناسه گروه درنا: ' + fa(item.expected_dorna_group_id) : '';
+                detail += item.expected_sku ? ' کد کالا در درنا: ' + item.expected_sku : '';
+                li.appendChild(document.createTextNode(' — ' + (reasons[item.reason] || reasons.existing_link) + detail));
                 issueList.appendChild(li);
             });
 
