@@ -92,6 +92,8 @@ class SingleSync
         $localGroup = $variable ? (int) get_post_meta($product_id, '_dorna_group_id', true) : 0;
         $oldGroup = $localGroup;
         $remote = array();
+        $remoteByProduct = array();
+        $moves = array();
         $remoteState = $this->client->get_data('site/product-links/' . (int) $product_id);
         if (is_wp_error($remoteState)) {
             $errorData = $remoteState->get_error_data();
@@ -111,6 +113,7 @@ class SingleSync
                         return new WP_Error('duplicate_links', __('چند اتصال برای این محصول در درنا ثبت شده است؛ با پشتیبانی تماس بگیرید.', 'wp-dorna'));
                     }
                     $remote[$key] = $remoteLink;
+                    $remoteByProduct[(int) $remoteLink['product_id']] = $remoteLink;
                 } elseif ($variable && !empty($remoteLink['group_id'])) {
                     $oldGroup = (int) $remoteLink['group_id'];
                 }
@@ -145,11 +148,25 @@ class SingleSync
             $remoteLink = $remote[$remoteKey] ?? array();
             $remoteId = (int) ($remoteLink['product_id'] ?? 0);
             $oldId = $remoteId ?: $localId;
+            $previous = $remoteByProduct[$newId] ?? array();
+            $previousVariation = (int) ($previous['variation_id'] ?? 0);
+            $targetVariation = $variable ? (int) $target->get_id() : 0;
+            if ($variable && $previousVariation > 0 && $previousVariation !== $targetVariation) {
+                $oldTarget = wc_get_product($previousVariation);
+                if ($oldTarget && $oldTarget->get_status() !== 'trash') {
+                    return new WP_Error('previous_variation_exists', sprintf(__('مدل قبلی %1$d برای کد %2$s هنوز در سایت وجود دارد؛ قبل از تغییر اتصال، آن مدل را بررسی کنید.', 'wp-dorna'), $previousVariation, $sku));
+                }
+                if ($oldId && $oldId !== $newId) {
+                    return new WP_Error('multiple_link_changes', __('اتصال کالای درنا و شناسه مدل سایت هر دو تغییر کرده‌اند؛ ابتدا اتصال مدل قبلی را بررسی کنید.', 'wp-dorna'));
+                }
+                $oldId = $newId;
+                $moves[] = array('sku' => $sku, 'old_variation_id' => $previousVariation, 'new_variation_id' => $targetVariation);
+            }
             $group = (int) ($data['variant_group_id'] ?? 0);
             if ($variable) {
                 $groups[$group] = true;
             }
-            $items[] = array('target' => $target, 'data' => $data, 'old' => $oldId, 'local' => $localId, 'remote' => $remoteId, 'new' => $newId, 'group' => $group);
+            $items[] = array('target' => $target, 'data' => $data, 'old' => $oldId, 'local' => $localId, 'remote' => $remoteId, 'new' => $newId, 'group' => $group, 'previous_variation' => $previousVariation !== $targetVariation ? $previousVariation : 0);
             $oldIds = array_unique(array_filter(array($localId, $remoteId)));
             foreach ($oldIds as $previousId) {
                 if ($previousId === $newId) {
@@ -168,7 +185,7 @@ class SingleSync
             return new WP_Error('mixed_groups', __('مدل‌های این محصول متعلق به گروه‌های متفاوت در درنا هستند. کد همه مدل‌ها را بررسی و ذخیره کنید.', 'wp-dorna'));
         }
         $newGroup = $variable ? (int) array_key_first($groups) : 0;
-        $relink = $changes !== array() || ($oldGroup > 0 && $oldGroup !== $newGroup) || ($localGroup > 0 && $localGroup !== $newGroup);
+        $relink = $changes !== array() || $moves !== array() || ($oldGroup > 0 && $oldGroup !== $newGroup) || ($localGroup > 0 && $localGroup !== $newGroup);
         if ($variable && (($oldGroup > 0 && $oldGroup !== $newGroup) || ($localGroup > 0 && $localGroup !== $newGroup))) {
             foreach ($skipped as $target) {
                 if ((int) get_post_meta($target->get_id(), ProductWriter::META_PRODUCT, true) > 0 || isset($remote[(int) $target->get_id()])) {
@@ -178,12 +195,12 @@ class SingleSync
         }
         $snapshot = array('product' => (int) $product_id, 'old_group' => $oldGroup, 'local_group' => $localGroup, 'new_group' => $newGroup, 'items' => array());
         foreach ($items as $item) {
-            $snapshot['items'][] = array((int) $item['target']->get_id(), $item['old'], $item['local'], $item['remote'], $item['new'], (string) $item['data']['sku']);
+            $snapshot['items'][] = array((int) $item['target']->get_id(), $item['old'], $item['local'], $item['remote'], $item['new'], (string) $item['data']['sku'], $item['previous_variation']);
         }
         $token = wp_hash(wp_json_encode($snapshot), 'nonce');
         if ($relink && !hash_equals($token, (string) $confirmation)) {
             return new WP_Error('product_link_conflict', __('اتصال قبلی با کدهای ذخیره‌شده متفاوت است. اتصال‌های زیر را بررسی کنید.', 'wp-dorna'), array(
-                'confirmation' => $token, 'changes' => $changes, 'old_group' => $oldGroup, 'new_group' => $newGroup,
+                'confirmation' => $token, 'changes' => $changes, 'moves' => $moves, 'old_group' => $oldGroup, 'new_group' => $newGroup,
             ));
         }
 
@@ -194,6 +211,7 @@ class SingleSync
         foreach ($items as $item) {
             $link = $this->writer->link_payload($item['target'], $item['data'], $item['group']);
             $link['old_product_id'] = $item['old'];
+            if ($item['previous_variation'] > 0) { $link['old_woo_variation_id'] = $item['previous_variation']; }
             $links[] = $link;
         }
         if ($relink) {
