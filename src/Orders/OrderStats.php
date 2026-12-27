@@ -22,6 +22,7 @@ class OrderStats
         }
 
         $base = array(
+            'type'         => 'shop_order',
             'status'       => array('processing', 'completed'),
             'date_created' => '>' . (time() - self::WINDOW),
             'meta_key'     => InvoiceState::SENT,

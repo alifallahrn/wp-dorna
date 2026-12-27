@@ -46,7 +46,7 @@ class InvoiceService
     {
         $order = wc_get_order($order_id);
 
-        if (!$order) {
+        if (!$order instanceof WC_Order) {
             return new WP_Error('not_found', __('سفارش پیدا نشد.', 'wp-dorna'));
         }
 
