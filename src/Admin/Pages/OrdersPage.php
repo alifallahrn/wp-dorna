@@ -43,6 +43,7 @@ class OrdersPage extends Page
         $paged = isset($_GET['paged']) ? max(1, (int) $_GET['paged']) : 1; // phpcs:ignore WordPress.Security.NonceVerification
 
         $args = array(
+            'type'         => 'shop_order',
             'status'       => array('processing', 'completed'),
             'limit'        => self::PER_PAGE,
             'paged'        => $paged,
@@ -61,6 +62,10 @@ class OrdersPage extends Page
         $rows   = array();
 
         foreach ($result->orders as $order) {
+            if (!$order instanceof \WC_Order) {
+                continue;
+            }
+
             $rows[] = array(
                 'id'       => $order->get_id(),
                 'edit_url' => $order->get_edit_order_url(),

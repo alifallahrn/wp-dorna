@@ -203,6 +203,7 @@ class Ajax
         $this->guard();
 
         $ids = wc_get_orders(array(
+            'type'         => 'shop_order',
             'status'       => array('processing', 'completed'),
             'limit'        => 100,
             'return'       => 'ids',

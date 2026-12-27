@@ -32,6 +32,7 @@ class RetryService
 
         try {
             $orders = wc_get_orders(array(
+                'type'         => 'shop_order',
                 'status'       => array('processing', 'completed'),
                 'limit'        => 100,
                 'orderby'      => 'date',
@@ -47,7 +48,7 @@ class RetryService
                     break;
                 }
 
-                if (!self::is_due($order)) {
+                if (!$order instanceof WC_Order || !self::is_due($order)) {
                     continue;
                 }
 
